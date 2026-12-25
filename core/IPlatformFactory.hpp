@@ -8,10 +8,14 @@
 #include <memory>
 #include <string_view>
 
+#include "core/IAppManager.hpp"
 #include "core/ICleanupEngine.hpp"
 #include "core/IDiskScanner.hpp"
 #include "core/IDuplicateFinder.hpp"
+#include "core/IPrivacyCleaner.hpp"
+#include "core/IStartupManager.hpp"
 #include "core/ISystemUtils.hpp"
+#include "core/ITrashService.hpp"
 
 namespace rivadisk {
 
@@ -28,6 +32,18 @@ public:
     [[nodiscard]] virtual std::unique_ptr<ICleanupEngine> createCleanupEngine() const = 0;
     [[nodiscard]] virtual std::unique_ptr<IDuplicateFinder> createDuplicateFinder() const = 0;
     [[nodiscard]] virtual std::unique_ptr<ISystemUtils> createSystemUtils() const = 0;
+
+    // M5 services. Defaults keep older test/fake factories source-compatible.
+    [[nodiscard]] virtual std::unique_ptr<ITrashService> createTrashService() const {
+        return nullptr;
+    }
+    [[nodiscard]] virtual std::unique_ptr<IAppManager> createAppManager() const { return nullptr; }
+    [[nodiscard]] virtual std::unique_ptr<IStartupManager> createStartupManager() const {
+        return nullptr;
+    }
+    [[nodiscard]] virtual std::unique_ptr<IPrivacyCleaner> createPrivacyCleaner() const {
+        return nullptr;
+    }
 };
 
 /// Implemented by exactly one library: platform/windows/ or platform/unix/.

@@ -62,7 +62,9 @@ SystemCapabilities MacOSSystemUtils::capabilities() const {
     caps.architecture = unameField(2);
     caps.posixSyscalls = true;
     caps.privilegeElevation = true;
-    // M5 adds launchd startup items, .app uninstalling and privacy cleanup.
+    caps.startupManagement = true;
+    caps.privacyCleanup = true;
+    caps.packageInventory = true;
     return caps;
 }
 

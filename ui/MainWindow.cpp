@@ -14,7 +14,11 @@
 #include "ui/AboutPage.hpp"
 #include "ui/AnalysisPage.hpp"
 #include "ui/CleanupPage.hpp"
+#include "ui/DuplicatesPage.hpp"
 #include "ui/LargeFilesPage.hpp"
+#include "ui/PrivacyPage.hpp"
+#include "ui/StartupPage.hpp"
+#include "ui/UninstallerPage.hpp"
 #include "ui/PlaceholderPage.hpp"
 #include "ui/ScanStore.hpp"
 #include "ui/Sidebar.hpp"
@@ -44,6 +48,10 @@ MainWindow::MainWindow(std::unique_ptr<IPlatformFactory> factory, QWidget* paren
     m_cleanup = m_factory->createCleanupEngine();
     m_duplicates = m_factory->createDuplicateFinder();
     m_systemUtils = m_factory->createSystemUtils();
+    m_trash = m_factory->createTrashService();
+    m_appManager = m_factory->createAppManager();
+    m_startupManager = m_factory->createStartupManager();
+    m_privacyCleaner = m_factory->createPrivacyCleaner();
     m_scanStore = new ScanStore(this);
 
     auto* central = new QWidget(this);
@@ -100,41 +108,19 @@ void MainWindow::buildPages() {
     });
     m_pageIndex.insert(QStringLiteral("large-files"), m_stack->addWidget(largeFiles));
 
-    m_pageIndex.insert(
-        QStringLiteral("duplicates"),
-        m_stack->addWidget(makePage(
-            m_stack, tr("Duplicate Files"),
-            tr("Group files by content, not by name, and keep at least one copy."), tr("M4"),
-            {tr("Size bucketing, then prefix and full-content hashing (BLAKE3)."),
-             tr("Bounded hash cache keyed by device + inode; hard links collapsed."),
-             tr("Smart selection keeps one verified copy per group.")})));
+    m_duplicatesPage = new DuplicatesPage(m_duplicates.get(), m_systemUtils.get(),
+                                           m_trash.get(), m_stack);
+    m_pageIndex.insert(QStringLiteral("duplicates"), m_stack->addWidget(m_duplicatesPage));
 
-    m_pageIndex.insert(
-        QStringLiteral("privacy"),
-        m_stack->addWidget(makePage(
-            m_stack, tr("Privacy Cleanup"),
-            tr("Browser history, cookies, recent items and other activity traces."), tr("M5"),
-            {tr("Chromium and Firefox profile discovery using their own databases."),
-             tr("Close-running-browser guard before any database mutation."),
-             tr("Every removal is previewed and logged in History.")})));
+    m_privacyPage = new PrivacyPage(m_privacyCleaner.get(), m_stack);
+    m_pageIndex.insert(QStringLiteral("privacy"), m_stack->addWidget(m_privacyPage));
 
-    m_pageIndex.insert(
-        QStringLiteral("uninstall"),
-        m_stack->addWidget(makePage(
-            m_stack, tr("Uninstaller"),
-            tr("Remove applications together with their caches, config and leftovers."), tr("M5"),
-            {tr("Package inventory from the native source (deb/rpm/flatpak/snap, MSI/AppX)."),
-             tr("Leftover scan constrained to known app-data roots."),
-             tr("Running-process guard; explicit confirmation before deletion.")})));
+    m_uninstallerPage = new UninstallerPage(m_appManager.get(), m_trash.get(),
+                                             m_systemUtils.get(), m_stack);
+    m_pageIndex.insert(QStringLiteral("uninstall"), m_stack->addWidget(m_uninstallerPage));
 
-    m_pageIndex.insert(
-        QStringLiteral("startup"),
-        m_stack->addWidget(makePage(
-            m_stack, tr("Startup Items"),
-            tr("See and disable what starts with your session or system."), tr("M5"),
-            {tr("Linux: XDG autostart entries and systemd user units."),
-             tr("Windows: Run/RunOnce keys, startup folders and services."),
-             tr("Disable first, delete later; every change is reversible.")})));
+    m_startupPage = new StartupPage(m_startupManager.get(), m_stack);
+    m_pageIndex.insert(QStringLiteral("startup"), m_stack->addWidget(m_startupPage));
 
     m_pageIndex.insert(
         QStringLiteral("optimize"),

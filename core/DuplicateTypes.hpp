@@ -25,6 +25,12 @@ enum class ScanLocationMode : std::uint8_t {
     Exclude,
 };
 
+enum class DuplicateKeepStrategy : std::uint8_t {
+    Newest,
+    Oldest,
+    ShortestPath,
+};
+
 struct ScanLocation {
     std::filesystem::path path;
     ScanLocationMode mode = ScanLocationMode::Include;
@@ -70,6 +76,7 @@ struct DuplicateScanResult {
     std::uint64_t duplicateFiles = 0;
     ByteCount duplicateBytes = 0;
     ByteCount reclaimableBytes = 0;
+    std::vector<std::string> problems;
 };
 
 }  // namespace rivadisk

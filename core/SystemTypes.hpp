@@ -41,14 +41,4 @@ struct SystemCapabilities {
     bool packageInventory = false;
 };
 
-struct StartupEntry {
-    std::string id;
-    std::string name;
-    std::string command;
-    std::string location;
-    std::string scope;
-    bool enabled = true;
-    bool requiresElevation = false;
-};
-
 }  // namespace rivadisk

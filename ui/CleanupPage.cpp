@@ -8,8 +8,10 @@
 #include <QFrame>
 #include <QHBoxLayout>
 #include <QHeaderView>
+#include <QFileDialog>
 #include <QInputDialog>
 #include <QLabel>
+#include <QDir>
 #include <QLineEdit>
 #include <QMessageBox>
 #include <QPushButton>
@@ -168,6 +170,22 @@ CleanupPage::CleanupPage(ICleanupEngine* engine, ISystemUtils* systemUtils, QWid
     m_projectNote->setWordWrap(true);
     layout->addWidget(m_projectNote);
 
+    auto* workspaceCard = makeCard();
+    auto* workspaceLayout = new QHBoxLayout(workspaceCard);
+    workspaceLayout->setContentsMargins(12, 8, 12, 8);
+    workspaceLayout->setSpacing(8);
+    workspaceLayout->addWidget(new QLabel(tr("Project workspace")));
+    m_workspace = new QLineEdit(QDir::homePath());
+    m_workspace->setPlaceholderText(tr("e.g. ~/projects"));
+    workspaceLayout->addWidget(m_workspace, 1);
+    m_workspaceButton = new QPushButton(tr("Browse…"));
+    connect(m_workspaceButton, &QPushButton::clicked, this, &CleanupPage::browseWorkspace);
+    workspaceLayout->addWidget(m_workspaceButton);
+    m_projectScanButton = new QPushButton(tr("Scan project artifacts"));
+    connect(m_projectScanButton, &QPushButton::clicked, this, &CleanupPage::startProjectScan);
+    workspaceLayout->addWidget(m_projectScanButton);
+    layout->addWidget(workspaceCard);
+
     auto* splitter = new QSplitter(Qt::Horizontal);
     splitter->setChildrenCollapsible(false);
 
@@ -241,6 +259,8 @@ CleanupPage::CleanupPage(ICleanupEngine* engine, ISystemUtils* systemUtils, QWid
             &CleanupPage::onScanFinished);
     connect(&m_executeWatcher, &QFutureWatcher<CleanupOutcome>::finished, this,
             &CleanupPage::onExecuteFinished);
+    connect(&m_projectWatcher, &QFutureWatcher<ProjectArtifactScanResult>::finished, this,
+            &CleanupPage::onProjectFinished);
 
     loadRuleMetadata();
     rebuildActions();
@@ -250,15 +270,17 @@ CleanupPage::~CleanupPage() {
     if (m_engine != nullptr) m_engine->requestCancel();
     if (m_scanWatcher.isRunning()) m_scanWatcher.waitForFinished();
     if (m_executeWatcher.isRunning()) m_executeWatcher.waitForFinished();
+    if (m_projectScanner != nullptr) m_projectScanner->requestCancel();
+    if (m_projectWatcher.isRunning()) m_projectWatcher.waitForFinished();
 }
 
 void CleanupPage::loadRuleMetadata() {
     m_rules = m_engine->loadRules();
     m_projectArtifacts = m_engine->loadProjectArtifactRules();
+    m_projectScanner = std::make_unique<ProjectArtifactScanner>(m_projectArtifacts);
     m_projectNote->setText(
         tr("%1 cleanup rules for this platform, plus %2 imported project-artifact rules. "
-           "Project artifact detection is available to project-aware scanners; the rule catalog "
-           "is shown here for review.")
+           "Scan a project workspace to detect disposable build/cache directories.")
             .arg(m_rules.size())
             .arg(m_projectArtifacts.size()));
     m_status->setText(tr("%1 rules loaded").arg(m_rules.size()));
@@ -278,6 +300,56 @@ void CleanupPage::startScan() {
     m_scanWatcher.setFuture(QtConcurrent::run([this] {
         return m_engine->scanRules(m_rules);
     }));
+}
+
+void CleanupPage::browseWorkspace() {
+    const QString directory = QFileDialog::getExistingDirectory(this, tr("Choose project workspace"),
+                                                                m_workspace->text());
+    if (!directory.isEmpty()) m_workspace->setText(directory);
+}
+
+void CleanupPage::startProjectScan() {
+    if (m_projectBusy || m_projectScanner == nullptr) return;
+    if (m_workspace->text().trimmed().isEmpty()) return;
+    m_projectBusy = true;
+    m_projectScanButton->setEnabled(false);
+    m_workspaceButton->setEnabled(false);
+    m_workspace->setEnabled(false);
+    m_status->setText(tr("Scanning project workspace…"));
+    ProjectScanOptions options;
+    options.root = m_workspace->text().toStdString();
+    options.maxDepth = 8;
+    options.includeHidden = false;
+    m_projectWatcher.setFuture(QtConcurrent::run([this, options] {
+        return m_projectScanner->scan(options);
+    }));
+}
+
+void CleanupPage::onProjectFinished() {
+    const ProjectArtifactScanResult result = m_projectWatcher.result();
+    m_projectBusy = false;
+    m_projectScanButton->setEnabled(true);
+    m_workspaceButton->setEnabled(true);
+    m_workspace->setEnabled(true);
+    if (!result.ok) {
+        m_status->setText(tr("Project scan failed: %1")
+                              .arg(QString::fromStdString(result.error.message)));
+        return;
+    }
+    if (m_scan.items.empty()) m_scan = {};
+    m_scan.ok = true;
+    for (const auto& item : result.items) {
+        m_scan.items.push_back(item);
+        m_scan.totalBytes += item.bytes;
+        m_scan.totalFiles += item.fileCount;
+    }
+    populateTree();
+    updateStats();
+    m_status->setText(tr("%1 projects · %2 artifact roots · %3")
+                          .arg(result.projects.size())
+                          .arg(result.items.size())
+                          .arg(qbytes(result.totalBytes)));
+    emit scanFinished(true);
 }
 
 void CleanupPage::onScanFinished() {
@@ -341,6 +413,9 @@ void CleanupPage::populateTree() {
 void CleanupPage::setBusy(bool busy) {
     m_busy = busy;
     m_scanButton->setEnabled(!busy);
+    if (m_projectScanButton != nullptr) m_projectScanButton->setEnabled(!busy && !m_projectBusy);
+    if (m_workspaceButton != nullptr) m_workspaceButton->setEnabled(!busy && !m_projectBusy);
+    if (m_workspace != nullptr) m_workspace->setEnabled(!busy && !m_projectBusy);
     m_filter->setEnabled(!busy);
     m_safeButton->setEnabled(!busy);
     m_clearButton->setEnabled(!busy);

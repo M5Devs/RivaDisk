@@ -8,13 +8,17 @@
 #include <QHash>
 #include <QWidget>
 
+#include <memory>
 #include <vector>
+
+#include "core/ProjectArtifactScanner.hpp"
 
 #include "core/CleanupTypes.hpp"
 #include "core/ICleanupEngine.hpp"
 
 class QComboBox;
 class QLabel;
+class QLineEdit;
 class QPushButton;
 class QTreeWidget;
 class QTreeWidgetItem;
@@ -34,6 +38,8 @@ public:
 
 public slots:
     void startScan();
+    void startProjectScan();
+    void browseWorkspace();
     void selectSafe();
     void clearSelection();
     void dryRun();
@@ -50,6 +56,7 @@ private slots:
     void onCurrentItemChanged();
     void onFilterChanged(int index);
     void onExecuteFinished();
+    void onProjectFinished();
     void openCurrentRoot();
 
 private:
@@ -73,6 +80,9 @@ private:
     QLabel* m_status = nullptr;
     QLabel* m_details = nullptr;
     QLabel* m_projectNote = nullptr;
+    QLineEdit* m_workspace = nullptr;
+    QPushButton* m_workspaceButton = nullptr;
+    QPushButton* m_projectScanButton = nullptr;
     QTreeWidget* m_tree = nullptr;
     QPushButton* m_scanButton = nullptr;
     QPushButton* m_safeButton = nullptr;
@@ -88,7 +98,10 @@ private:
     QHash<QTreeWidgetItem*, std::size_t> m_itemByRow;
     QFutureWatcher<CleanupScanResult> m_scanWatcher;
     QFutureWatcher<CleanupOutcome> m_executeWatcher;
+    QFutureWatcher<ProjectArtifactScanResult> m_projectWatcher;
+    std::unique_ptr<ProjectArtifactScanner> m_projectScanner;
     bool m_busy = false;
+    bool m_projectBusy = false;
 };
 
 }  // namespace rivadisk::ui

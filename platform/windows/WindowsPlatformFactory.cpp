@@ -6,10 +6,14 @@
 #include <string_view>
 
 #include "core/IPlatformFactory.hpp"
+#include "platform/windows/WindowsAppManager.hpp"
 #include "platform/windows/WindowsCleanupEngine.hpp"
 #include "platform/windows/WindowsDiskScanner.hpp"
 #include "platform/windows/WindowsDuplicateFinder.hpp"
+#include "platform/windows/WindowsPrivacyCleaner.hpp"
+#include "platform/windows/WindowsStartupManager.hpp"
 #include "platform/windows/WindowsSystemUtils.hpp"
+#include "platform/windows/WindowsTrashService.hpp"
 
 namespace rivadisk {
 namespace {
@@ -36,6 +40,22 @@ public:
 
     [[nodiscard]] std::unique_ptr<ISystemUtils> createSystemUtils() const override {
         return std::make_unique<windows::WindowsSystemUtils>();
+    }
+
+    [[nodiscard]] std::unique_ptr<ITrashService> createTrashService() const override {
+        return std::make_unique<windows::WindowsTrashService>();
+    }
+
+    [[nodiscard]] std::unique_ptr<IAppManager> createAppManager() const override {
+        return std::make_unique<windows::WindowsAppManager>();
+    }
+
+    [[nodiscard]] std::unique_ptr<IStartupManager> createStartupManager() const override {
+        return std::make_unique<windows::WindowsStartupManager>();
+    }
+
+    [[nodiscard]] std::unique_ptr<IPrivacyCleaner> createPrivacyCleaner() const override {
+        return std::make_unique<windows::WindowsPrivacyCleaner>();
     }
 };
 

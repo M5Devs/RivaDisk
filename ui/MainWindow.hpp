@@ -18,7 +18,11 @@ namespace rivadisk::ui {
 
 class AnalysisPage;
 class CleanupPage;
+class DuplicatesPage;
 class LargeFilesPage;
+class PrivacyPage;
+class StartupPage;
+class UninstallerPage;
 class ScanStore;
 class Sidebar;
 
@@ -39,6 +43,10 @@ private:
     std::unique_ptr<ICleanupEngine> m_cleanup;
     std::unique_ptr<IDuplicateFinder> m_duplicates;
     std::unique_ptr<ISystemUtils> m_systemUtils;
+    std::unique_ptr<ITrashService> m_trash;
+    std::unique_ptr<IAppManager> m_appManager;
+    std::unique_ptr<IStartupManager> m_startupManager;
+    std::unique_ptr<IPrivacyCleaner> m_privacyCleaner;
 
     Sidebar* m_sidebar = nullptr;
     QStackedWidget* m_stack = nullptr;
@@ -46,6 +54,10 @@ private:
     ScanStore* m_scanStore = nullptr;
     AnalysisPage* m_analysisPage = nullptr;
     CleanupPage* m_cleanupPage = nullptr;
+    DuplicatesPage* m_duplicatesPage = nullptr;
+    UninstallerPage* m_uninstallerPage = nullptr;
+    StartupPage* m_startupPage = nullptr;
+    PrivacyPage* m_privacyPage = nullptr;
     QLabel* m_statusBackend = nullptr;
     QLabel* m_statusScope = nullptr;
 };

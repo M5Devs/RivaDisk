@@ -34,11 +34,14 @@ endfunction()
 add_library(rivadisk_core STATIC
     core/CleanupEngine.cpp
     core/CleanupSafety.cpp
+    core/DuplicateFinder.cpp
     core/FileNode.cpp
     core/FileCategories.cpp
     core/Formatting.cpp
     core/LargeFiles.cpp
     core/Paths.cpp
+    core/PrivacyCleaner.cpp
+    core/ProjectArtifactScanner.cpp
     core/RuleEvaluator.cpp
     core/RuleLoader.cpp
     core/ScanExport.cpp
@@ -108,10 +111,14 @@ add_library(rivadisk_ui STATIC
     ui/TreemapView.cpp
     ui/SunburstView.cpp
     ui/CleanupPage.cpp
+    ui/DuplicatesPage.cpp
     ui/LargeFilesPage.cpp
     ui/AnalysisPage.cpp
     ui/AboutPage.cpp
     ui/MainWindow.cpp
+    ui/PrivacyPage.cpp
+    ui/StartupPage.cpp
+    ui/UninstallerPage.cpp
     ui/ScanStore.hpp)
 
 target_link_libraries(rivadisk_ui PUBLIC
@@ -160,6 +167,16 @@ if(BUILD_TESTING)
     rivadisk_set_warnings(rivadisk_scan_export_tests)
     add_test(NAME scan_export COMMAND rivadisk_scan_export_tests)
 
+    add_executable(rivadisk_duplicate_finder_tests tests/duplicate_finder_test.cpp)
+    target_link_libraries(rivadisk_duplicate_finder_tests PRIVATE rivadisk_core)
+    rivadisk_set_warnings(rivadisk_duplicate_finder_tests)
+    add_test(NAME duplicate_finder COMMAND rivadisk_duplicate_finder_tests)
+
+    add_executable(rivadisk_project_artifact_tests tests/project_artifact_test.cpp)
+    target_link_libraries(rivadisk_project_artifact_tests PRIVATE rivadisk_core)
+    rivadisk_set_warnings(rivadisk_project_artifact_tests)
+    add_test(NAME project_artifact COMMAND rivadisk_project_artifact_tests)
+
     add_executable(rivadisk_cleanup_rules_tests tests/cleanup_rules_test.cpp)
     target_link_libraries(rivadisk_cleanup_rules_tests PRIVATE rivadisk_core)
     rivadisk_set_warnings(rivadisk_cleanup_rules_tests)
@@ -169,6 +186,16 @@ if(BUILD_TESTING)
     target_link_libraries(rivadisk_cleanup_engine_tests PRIVATE rivadisk_core)
     rivadisk_set_warnings(rivadisk_cleanup_engine_tests)
     add_test(NAME cleanup_engine COMMAND rivadisk_cleanup_engine_tests)
+
+    add_executable(rivadisk_linux_services_tests tests/linux_services_test.cpp)
+    target_link_libraries(rivadisk_linux_services_tests PRIVATE rivadisk_platform)
+    rivadisk_set_warnings(rivadisk_linux_services_tests)
+    add_test(NAME linux_services COMMAND rivadisk_linux_services_tests)
+
+    add_executable(rivadisk_privacy_cleaner_tests tests/privacy_cleaner_test.cpp)
+    target_link_libraries(rivadisk_privacy_cleaner_tests PRIVATE rivadisk_platform)
+    rivadisk_set_warnings(rivadisk_privacy_cleaner_tests)
+    add_test(NAME privacy_cleaner COMMAND rivadisk_privacy_cleaner_tests)
 
     add_executable(rivadisk_platform_tests tests/platform_integration_test.cpp)
     target_link_libraries(rivadisk_platform_tests PRIVATE rivadisk_platform)

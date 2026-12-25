@@ -179,25 +179,28 @@ with the coverage notice below the chart.
 * Rule data stays declarative TOML so adding a cache target needs no rebuild.
 * Same GPL-3.0-or-later license, with credit to MangoDisk.
 
-**Non-goals for M3**
+**Non-goals after M5**
 
-* Duplicate hashing, uninstaller, startup and privacy management remain
-  future milestones; M4 implements rule parsing and cleanup.
-* No tray/floating monitor, no AI explanations, no localization yet.
+* Package-manager uninstallation is still driven by the native package tool,
+  not reimplemented; RivaDisk inventories apps and scans leftovers safely.
+* No elevated helper, tray/floating monitor, AI explanations or localization yet.
 
 ### 2.2 Layer diagram
 
 ```text
 ┌──────────────────────────── ui/ (Qt6 Widgets) ────────────────────────────┐
 │ MainWindow · Sidebar · AnalysisPage · TreemapView · SunburstView ·         │
-│ LargeFilesPage · ScanStore · PlaceholderPage                               │
+│ LargeFilesPage · DuplicatesPage · UninstallerPage · StartupPage ·          │
+│ PrivacyPage · ScanStore · PlaceholderPage                                  │
 │                 ▲ interfaces only                    │ createPlatformFactory
 └─────────────────┼────────────────────────────────────┼────────────────────┘
 ┌─────────────────┴───── core/ (Qt-free, C++20) ───────┴────────────────────┐
 │ Types · FileNode · Formatting · CleanupTypes · DuplicateTypes ·           │
 │ SystemTypes · FileCategories · LargeFiles · TreemapLayout ·               │
 │ SunburstLayout · ScanExport · IDiskScanner · ICleanupEngine ·              │
-│ IDuplicateFinder · ISystemUtils · IPlatformFactory                        │
+│ IDuplicateFinder · ProjectArtifactScanner · IAppManager ·                  │
+│ IStartupManager · IPrivacyCleaner · ITrashService · ISystemUtils ·         │
+│ IPlatformFactory                                                          │
 └─────────────────▲────────────────────────────────────▲────────────────────┘
    ┌───────────────────────┐  ┌───────────────────────┐  ┌───────────────────────┐
    │ platform/unix/linux   │  │ platform/unix/macos   │  │ platform/windows      │
@@ -223,8 +226,11 @@ covers Android).
 | File categories / color coding | M3 ✅ | `FileCategories` | — |
 | Scan export (JSON/Markdown) | M3 ✅ | `ScanExport` | — |
 | Deep cleanup + TOML rules | M4 | `ICleanupEngine`, `CleanupRule` | template roots per OS |
-| Duplicate finder | M5 | `IDuplicateFinder` | statx inode / `FILE_ID_INFO` |
-| Uninstaller, startup, privacy | M6 | new `IApplicationInventory`, `IStartupManager`, `IPrivacyCleaner` | registry/launchd/XDG |
+| Duplicate finder | M5 ✅ | `IDuplicateFinder`, `DuplicateTypes` | streaming xxHash over include roots |
+| Project build artifacts | M5 ✅ | `ProjectArtifactScanner`, `ProjectArtifactRule` | relative/descendant artifact matching |
+| Uninstaller / application inventory | M5 ✅ | `IAppManager`, `InstalledApp`, `AppLeftover` | XDG `.desktop`, macOS bundles, registry uninstall keys |
+| Startup items | M5 ✅ | `IStartupManager`, `StartupEntry` | XDG/systemd, registry Run, LaunchAgents |
+| Privacy cleanup | M5 ✅ | `IPrivacyCleaner`, `PrivacyTypes` | browser profile/config roots and recent-file stores |
 | History comparison | M7 | `IHistoryStore` | — |
 | Live monitoring | later | `ISystemMonitor` | per-OS counters |
 
@@ -294,17 +300,17 @@ Safety invariants are enforced in the engine, not the UI:
 5. Existing rules keep MangoDisk's `risk` vocabulary so imported rule data maps
    1:1.
 
-### 2.7 Duplicate strategy (M5 target)
+### 2.7 Duplicate strategy (M5 implemented)
 
 1. Group files by exact size (skip `< minimumFileSize`).
-2. Hash only groups with ≥2 members, reading a 64 KiB prefix first, then full
-   content (BLAKE3) with a bounded cache keyed by device+inode.
-3. Hard links are collapsed into one entry so a "duplicate" is never just the
-   same inode twice.
-4. Smart selection keeps the oldest copy outside temporary directories and marks
-   the rest as reclaimable.
+2. Hash only groups with ≥2 members, using xxHash64 over a 4 KiB prefix plus
+   4 KiB suffix, then stream the full file in 1 MiB chunks.
+3. A byte-for-byte comparison verifies every full-hash bucket before a group is
+   emitted, so a hash collision never becomes a deletion suggestion.
+4. Smart selection supports newest, oldest and shortest-path keep strategies and
+   always leaves at least one copy in each group.
 
-### 2.8 UI composition (M4)
+### 2.8 UI composition (M5)
 
 ```text
 QMainWindow
@@ -316,7 +322,11 @@ QMainWindow
 │   └── footer             History · Settings
 ├── QStackedWidget
 │   ├── AnalysisPage        scope + history/export + folder tree + chart stack
-│   ├── CleanupPage         rule categories, measured selection, details, Trash/dry-run
+│   ├── CleanupPage         rule categories, project workspace, details, Trash/dry-run
+│   ├── DuplicatesPage      grouped files, keep strategy, Trash
+│   ├── UninstallerPage     app inventory + leftover Trash
+│   ├── StartupPage         reversible per-user startup toggles
+│   ├── PrivacyPage         category selection, close-browser warning, Trash
 │   ├── LargeFilesPage      Top-N table, category/min-size/search filters
 │   ├── PlaceholderPages    planned-feature notes per milestone
 │   └── AboutPage           backend identity, capabilities, license credit
@@ -413,7 +423,7 @@ accounting, symlink/reparse omission, and cooperative cancellation.
   is compiled only on `APPLE`; the scanner is additionally wrapped in
   `#if defined(__APPLE__)` so an accidental glob on Linux produces an empty TU.
 
-### 2.10 Platform backend status (M4)
+### 2.10 Platform backend status (M5)
 
 | Capability | `platform/unix/linux` | `platform/windows` | `platform/unix/macos` |
 | --- | --- | --- | --- |
@@ -422,19 +432,19 @@ accounting, symlink/reparse omission, and cooperative cancellation.
 | Elevation | `geteuid` | `TokenElevation` | `geteuid` |
 | Disk scanning | implemented: parallel `getdents64` + `statx`, fstatat/stat64 fallback | implemented: NTFS USN fast path + `FindFirstFileExW` fallback | implemented: `getattrlistbulk` + firmlink awareness (compiled on macOS only) |
 | Cleanup engine | shared `core/CleanupEngine` + FreeDesktop Trash | shared engine + Recycle Bin (`SHFileOperationW`) | shared engine + `~/.Trash` |
-| Duplicate finder | `E_NOT_IMPLEMENTED` (M5) | same | same |
-| Startup/uninstall/privacy | M6 | M6 | M6 |
+| Duplicate finder | implemented (shared xxHash pipeline) | implemented (shared) | implemented (shared) |
+| App inventory / leftovers | XDG desktop entries, caches/config/data/state, Flatpak/Snap roots | registry uninstall keys + app-data roots | `.app` bundles + `~/Library` leftovers |
+| Startup manager | XDG autostart + systemd user units | Run/RunOnce + Startup folders (HKCU writable) | LaunchAgents/LaunchDaemons (user agents writable) |
+| Privacy cleaner | Chromium/Firefox profiles, caches, history, cookies, recent files | Chromium/Firefox profiles + Windows Recent | Chromium/Firefox + shared-file lists |
 
-Verification in this repository's Linux environment: the scan engine, M3
-visualizations and M4 cleanup path are covered by 15 CTest suites (real
-filesystem, hardlinks, symlinks, permissions, cancellation, statx/fstatat
-equivalence, Top-N ordering/filtering, treemap geometry, sunburst geometry,
-export round-trips, treemap/sunburst rendering and zoom, UI teardown, the full
+Verification in this repository's Linux environment: 19 CTest suites cover the
+scan engine, visualizations, cleanup path, duplicate pipeline, project-artifact
+scanner, Linux app/startup services, privacy cleaner, all four M5 pages, the full
 291-document rule catalog, matcher/applicability evaluation, dry-run/trash/
-permanent execution, no-trash refusal, protected-root rejection, valid
-`.trashinfo` output and the cleanup page); Windows sources are cross-checked
-with `x86_64-w64-mingw32-g++ -fsyntax-only`; macOS sources cannot be compiled
-without an Apple SDK and remain CI-gated by the `APPLE` branch.
+permanent execution, protected-root rejection and valid `.trashinfo` output.
+The suite also runs under headless Xvfb. Windows sources are cross-checked with
+`x86_64-w64-mingw32-g++ -fsyntax-only`; macOS sources cannot be compiled without
+an Apple SDK and remain CI-gated by the `APPLE` branch.
 
 ### 2.11 Milestones
 
@@ -444,8 +454,8 @@ without an Apple SDK and remain CI-gated by the `APPLE` branch.
 | **M2 ✅** | Parallel Linux/Android scanner, Windows NTFS/USN fast path + walker, macOS `getattrlistbulk`, background UI with live progress/cancel, coverage UI, verifiable tests. |
 | **M3 ✅** | File categories, bounded Top-N large files, squarified treemap, interactive treemap/sunburst with breadcrumb drill-down, large-files table, in-session history, JSON/Markdown export, file-manager reveal. |
 | **M4 ✅** | MangoDisk Schema v3 + project-artifact import with GPLv3 provenance, strict Qt-free TOML loader, applicability/matcher evaluator, protected-root guards, dry-run measurement, FreeDesktop/Recycle Bin/`~/.Trash` execution, explicit permanent deletion, post-cleanup verification and the cleanup UI. |
-| M5 | Duplicate finder with hash cache and smart selection. |
-| M6 | Uninstaller, startup manager, privacy cleaner, elevated helper process. |
+| **M5 ✅** | Content-based duplicate finder + smart selection, project-artifact scanning, app inventory/leftovers, startup manager, privacy cleaner and their Qt pages. |
+| M6 | Elevated helper, deeper package-manager uninstall integration, settings/optimization catalogue. |
 | M7 | History/compare, localization, packaging (AppImage/DEB, MSI), CLI. |
 
 ### 2.12 Build and layout

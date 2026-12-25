@@ -162,6 +162,29 @@ int main(int argc, char** argv) {
         app.processEvents();
         check(window.grab().save(QStringLiteral("/tmp/rivadisk-main-cleanup.png")),
               "shell cleanup screenshot saved");
+
+        const struct {
+            const char* label;
+            const char* path;
+        } pages[] = {
+            {"Duplicate Files", "/tmp/rivadisk-m5-duplicates.png"},
+            {"Uninstaller", "/tmp/rivadisk-m5-uninstaller.png"},
+            {"Startup Items", "/tmp/rivadisk-m5-startup.png"},
+            {"Privacy Cleanup", "/tmp/rivadisk-m5-privacy.png"},
+        };
+        for (const auto& pageEntry : pages) {
+            bool opened = false;
+            for (QPushButton* button : window.findChildren<QPushButton*>()) {
+                if (button->text().contains(QString::fromUtf8(pageEntry.label))) {
+                    button->click();
+                    opened = true;
+                    break;
+                }
+            }
+            check(opened, pageEntry.label);
+            app.processEvents();
+            check(window.grab().save(QString::fromUtf8(pageEntry.path)), pageEntry.path);
+        }
         window.close();
     }
 

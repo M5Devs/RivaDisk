@@ -4,9 +4,9 @@
 
 #pragma once
 
-#include <atomic>
 #include <string_view>
 
+#include "core/DuplicateFinder.hpp"
 #include "core/IDuplicateFinder.hpp"
 
 namespace rivadisk::linux {
@@ -21,7 +21,7 @@ public:
     void requestCancel() override;
 
 private:
-    std::atomic_bool m_cancelled{false};
+    DuplicateFinder m_finder;
 };
 
 }  // namespace rivadisk::linux

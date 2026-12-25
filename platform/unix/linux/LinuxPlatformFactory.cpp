@@ -7,10 +7,14 @@
 #include <string_view>
 
 #include "core/IPlatformFactory.hpp"
+#include "platform/unix/linux/LinuxAppManager.hpp"
 #include "platform/unix/linux/LinuxCleanupEngine.hpp"
 #include "platform/unix/linux/LinuxDiskScanner.hpp"
 #include "platform/unix/linux/LinuxDuplicateFinder.hpp"
+#include "platform/unix/linux/LinuxPrivacyCleaner.hpp"
+#include "platform/unix/linux/LinuxStartupManager.hpp"
 #include "platform/unix/linux/LinuxSystemUtils.hpp"
+#include "platform/unix/linux/LinuxTrashService.hpp"
 
 namespace rivadisk {
 namespace {
@@ -37,6 +41,22 @@ public:
 
     [[nodiscard]] std::unique_ptr<ISystemUtils> createSystemUtils() const override {
         return std::make_unique<linux::LinuxSystemUtils>();
+    }
+
+    [[nodiscard]] std::unique_ptr<ITrashService> createTrashService() const override {
+        return std::make_unique<linux::LinuxTrashService>();
+    }
+
+    [[nodiscard]] std::unique_ptr<IAppManager> createAppManager() const override {
+        return std::make_unique<linux::LinuxAppManager>();
+    }
+
+    [[nodiscard]] std::unique_ptr<IStartupManager> createStartupManager() const override {
+        return std::make_unique<linux::LinuxStartupManager>();
+    }
+
+    [[nodiscard]] std::unique_ptr<IPrivacyCleaner> createPrivacyCleaner() const override {
+        return std::make_unique<linux::LinuxPrivacyCleaner>();
     }
 };
 

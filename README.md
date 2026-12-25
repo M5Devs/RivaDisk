@@ -10,11 +10,11 @@ deletions) and replaces the Tauri/Rust/WebView stack with a native Qt6 binary
 and direct OS interfaces.
 
 **License:** GPL-3.0-or-later. See [LICENSE](LICENSE).
-**Status:** Milestone 4 — real scanning plus an interactive analysis UI, and a
-working deep-cleanup engine backed by 291 MangoDisk-compatible TOML rules with a
-dry-run measurement, Trash-first deletion, explicit permanent deletion and
-post-cleanup verification. Duplicate detection and the uninstaller remain future
-milestones.
+**Status:** Milestone 5 — real scanning, interactive analysis, a deep-cleanup
+engine backed by 291 MangoDisk-compatible TOML rules, project-artifact detection,
+content-based duplicate discovery with smart keep-one selection, installed-app
+inventory with leftover scanning, startup-item management and privacy cleanup.
+Every destructive path is Trash-first and explicitly confirmed.
 
 ---
 
@@ -32,7 +32,7 @@ milestones.
 * **Readable layering.** OS-specific code lives only in `platform/<os>/`; the
   core is Qt-free and testable; the UI sees interfaces only.
 
-## Current state (M4)
+## Current state (M5)
 
 | Area | State |
 | --- | --- |
@@ -40,10 +40,12 @@ milestones.
 | `core/` contracts: `FileNode`, `IDiskScanner`, `ICleanupEngine`, `IDuplicateFinder`, `ISystemUtils` | complete, Qt-free |
 | `core/` analysis algorithms: file categories, Top-N large files, squarified treemap, sunburst layout, JSON/Markdown export | complete, Qt-free |
 | `core/` cleanup: strict Schema v3 TOML loader, applicability/matcher evaluator, safety guards, shared cleanup engine | complete, Qt-free |
+| `core/` M5 services: duplicate finder (size → partial xxHash → full streaming xxHash), project-artifact scanner, app/privacy/startup contracts | complete, Qt-free |
+| `platform/` M5 services: Linux XDG app inventory/leftovers + XDG/systemd startup + browser profiles; Windows registry app/startup + privacy profiles; macOS bundles/LaunchAgents/profiles | implemented; macOS/Windows compile gates apply |
 | `platform/unix/linux/` | parallel `openat`/`getdents64`/`statx` scanner, `fstatat`/`stat64` fallback, Android storage roots; FreeDesktop Trash cleanup |
 | `platform/windows/` | NTFS USN fast path + parallel `FindFirstFileExW` walker (Windows 7+); Recycle Bin cleanup |
 | `platform/unix/macos/` | `getattrlistbulk` scanner + `getfsstat` volumes, APFS firmlink/dataless awareness (APPLE-only); `~/.Trash` cleanup |
-| `ui/` | sidebar shell, threaded Space Analysis with interactive treemap/sunburst, breadcrumb/zoom, history, export; Large Files table with filters and file-manager reveal; Deep Cleanup page with category tree, verification details and dry-run/Trash/permanent actions |
+| `ui/` | sidebar shell, threaded Space Analysis with interactive treemap/sunburst, Large Files table, Deep Cleanup page with project-workspace scanning, Duplicate Files page, Uninstaller/leftovers page, Startup page, Privacy page |
 | `rules/` | 291 MangoDisk Schema v3 + project-artifact TOML files with GPLv3 provenance, plus strict loader support |
 
 The Space Analysis page is really wired: it lists the machine's volumes, runs
@@ -97,13 +99,15 @@ Run the tests:
 ctest --test-dir build/debug --output-on-failure
 ```
 
-Suite: `core_file_node`, `large_files`, `treemap_layout`, `sunburst_layout`,
-`scan_export`, `cleanup_rules` (all 291 documents, strict keys, matcher/safety),
-`cleanup_engine` (dry run, trash, permanent, no-trash refusal), `platform_backend`,
-`ui_smoke`, `ui_treemap`, `ui_sunburst`, `ui_cleanup`, `ui_scan` (mid-scan
-teardown), `linux_scanner` (aggregation, hardlinks, symlinks, permissions,
-cancellation, statx/fstatat equivalence) and `linux_trash` (valid `.trashinfo`,
-directory moves, collisions, symlink refusal).
+Suite (19 tests): `core_file_node`, `large_files`, `treemap_layout`,
+`sunburst_layout`, `scan_export`, `duplicate_finder` (partial/full hash collision
+rejection, keep-one strategies), `project_artifact` (Node/Rust/Python/CMake
+workspaces), `cleanup_rules` (all 291 documents, strict keys, matcher/safety),
+`cleanup_engine` (dry run, trash, permanent, no-trash refusal), `linux_services`
+(app inventory, XDG cache/config leftovers, reversible autostart),
+`privacy_cleaner` (categories, dry-run and Trash-first cleanup),
+`platform_backend`, `ui_smoke`, `ui_treemap`, `ui_sunburst`, `ui_cleanup`
+(including the four M5 pages), `ui_scan`, `linux_scanner` and `linux_trash`.
 
 Headless scan benchmark:
 
@@ -164,6 +168,7 @@ RivaDisk/
 ├── platform/windows/       # Windows 7+ NTFS/USN scanner/system utils
 ├── ui/                     # Qt6 Widgets shell
 ├── rules/                  # 291 imported Schema v3/project-artifact rules
+├── third_party/            # vendored toml++ 3.5.2 and xxHash 0.8.3
 ├── tools/                  # headless scan benchmark
 └── tests/                  # core, platform, scanner and UI tests
 ```
@@ -179,9 +184,9 @@ rivadisk`, with exactly one platform library compiled per build.
 | **M2 ✅** | Linux/Android, Windows and macOS scanners, threaded UI with live progress/cancel, coverage UI. |
 | **M3 ✅** | Interactive treemap/sunburst drill-down, Top-N large files with filters, file categories, in-session history, JSON/Markdown export, file-manager reveal. |
 | **M4 ✅** | 291 MangoDisk-compatible rules with GPLv3 provenance, strict TOML loader, matcher/applicability engine, dry-run planner, protected-root guards, Trash/permanent execution, verification and Deep Cleanup UI. |
-| M5 | Duplicate finder with hash cache and smart selection. |
-| M6 | Uninstaller, startup manager, privacy cleaner, elevated helper. |
-| M7 | History comparison, localization, packaging, headless CLI. |
+| **M5 ✅** | Content-based duplicate finder with smart selection, project-artifact scanner wired to the cleanup page, installed-app inventory with leftover scanning, reversible startup management, privacy cleanup, and their Qt pages. |
+| M6 | Elevated helper for SYSTEM/root-owned data, deeper package-manager uninstall integration, settings/optimization catalogue. |
+| M7 | History comparison, localization, packaging (AppImage/DEB/MSI), headless CLI. |
 
 ## Credits and license
 

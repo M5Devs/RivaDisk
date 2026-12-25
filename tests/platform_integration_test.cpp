@@ -112,9 +112,15 @@ int main() {
     if (duplicates) {
         DuplicateScanOptions options;
         const DuplicateScanResult result = duplicates->scan(options);
-        CHECK(!result.ok);
-        CHECK(result.error.code == "E_NOT_IMPLEMENTED");
+        CHECK(result.ok);
+        CHECK(result.error.empty());
+        CHECK(result.groups.empty());
         CHECK(result.reclaimableBytes == 0);
+
+        CHECK(factory->createTrashService() != nullptr);
+        CHECK(factory->createAppManager() != nullptr);
+        CHECK(factory->createStartupManager() != nullptr);
+        CHECK(factory->createPrivacyCleaner() != nullptr);
     }
 
     if (g_failures != 0) {

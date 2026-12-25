@@ -6,10 +6,14 @@
 #include <string_view>
 
 #include "core/IPlatformFactory.hpp"
+#include "platform/unix/macos/MacOSAppManager.hpp"
 #include "platform/unix/macos/MacOSCleanupEngine.hpp"
 #include "platform/unix/macos/MacOSDiskScanner.hpp"
 #include "platform/unix/macos/MacOSDuplicateFinder.hpp"
+#include "platform/unix/macos/MacOSPrivacyCleaner.hpp"
+#include "platform/unix/macos/MacOSStartupManager.hpp"
 #include "platform/unix/macos/MacOSSystemUtils.hpp"
+#include "platform/unix/macos/MacOSTrashService.hpp"
 
 namespace rivadisk {
 namespace {
@@ -36,6 +40,22 @@ public:
 
     [[nodiscard]] std::unique_ptr<ISystemUtils> createSystemUtils() const override {
         return std::make_unique<macos::MacOSSystemUtils>();
+    }
+
+    [[nodiscard]] std::unique_ptr<ITrashService> createTrashService() const override {
+        return std::make_unique<macos::MacOSTrashService>();
+    }
+
+    [[nodiscard]] std::unique_ptr<IAppManager> createAppManager() const override {
+        return std::make_unique<macos::MacOSAppManager>();
+    }
+
+    [[nodiscard]] std::unique_ptr<IStartupManager> createStartupManager() const override {
+        return std::make_unique<macos::MacOSStartupManager>();
+    }
+
+    [[nodiscard]] std::unique_ptr<IPrivacyCleaner> createPrivacyCleaner() const override {
+        return std::make_unique<macos::MacOSPrivacyCleaner>();
     }
 };
 

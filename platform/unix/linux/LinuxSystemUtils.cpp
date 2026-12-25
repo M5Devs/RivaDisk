@@ -127,8 +127,11 @@ SystemCapabilities LinuxSystemUtils::capabilities() const {
     caps.architecture = unameField(2);
     caps.posixSyscalls = true;
     caps.privilegeElevation = true;
-    // Everything else needs its own milestone: M3 cleanup, M4 duplicates,
-    // M5 uninstaller/startup/privacy.
+    caps.startupManagement = true;
+    caps.privacyCleanup = true;
+    caps.packageInventory = true;
+    // Application inventory and leftover scanning are available; delegated
+    // package-manager removal is a later milestone.
     return caps;
 }
 
