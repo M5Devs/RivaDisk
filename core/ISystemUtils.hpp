@@ -27,6 +27,11 @@ public:
 
     [[nodiscard]] virtual bool isElevated() const noexcept = 0;
 
+    /// Reveals `target` in the platform file manager. Files are selected in
+    /// their parent folder; directories are opened directly. Returns false when
+    /// no handler could be started (headless/Android without an intent bridge).
+    [[nodiscard]] virtual bool openInFileManager(const std::filesystem::path& target) const = 0;
+
     /// Expands a rule root template such as "${home}/.cache" or
     /// "${local_app_data}\\Temp". Unknown variables yield an empty path so the
     /// caller can report the rule as unavailable instead of guessing.

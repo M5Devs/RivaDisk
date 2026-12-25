@@ -7,6 +7,7 @@
 #define WIN32_LEAN_AND_MEAN
 #endif
 #include <windows.h>
+#include <shellapi.h>
 
 #include "platform/windows/WindowsSystemUtils.hpp"
 
@@ -183,6 +184,24 @@ bool WindowsSystemUtils::isElevated() const noexcept {
                                           &returned);
     ::CloseHandle(token);
     return ok == TRUE && elevation.TokenIsElevated != 0;
+}
+
+bool WindowsSystemUtils::openInFileManager(const std::filesystem::path& target) const {
+    if (target.empty()) {
+        return false;
+    }
+    std::error_code error;
+    const bool directory = std::filesystem::is_directory(target, error);
+    const std::wstring path = target.wstring();
+    HINSTANCE launched = nullptr;
+    if (directory) {
+        launched = ::ShellExecuteW(nullptr, L"open", path.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+    } else {
+        const std::wstring parameters = L"/select,\"" + path + L"\"";
+        launched = ::ShellExecuteW(nullptr, L"open", L"explorer.exe", parameters.c_str(), nullptr,
+                                   SW_SHOWNORMAL);
+    }
+    return reinterpret_cast<INT_PTR>(launched) > 32;
 }
 
 std::filesystem::path WindowsSystemUtils::resolvePathTemplate(std::string_view tmpl) const {

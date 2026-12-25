@@ -13,7 +13,9 @@
 #include "core/ApplicationInfo.hpp"
 #include "ui/AboutPage.hpp"
 #include "ui/AnalysisPage.hpp"
+#include "ui/LargeFilesPage.hpp"
 #include "ui/PlaceholderPage.hpp"
+#include "ui/ScanStore.hpp"
 #include "ui/Sidebar.hpp"
 
 namespace rivadisk::ui {
@@ -41,6 +43,7 @@ MainWindow::MainWindow(std::unique_ptr<IPlatformFactory> factory, QWidget* paren
     m_cleanup = m_factory->createCleanupEngine();
     m_duplicates = m_factory->createDuplicateFinder();
     m_systemUtils = m_factory->createSystemUtils();
+    m_scanStore = new ScanStore(this);
 
     auto* central = new QWidget(this);
     auto* layout = new QHBoxLayout(central);
@@ -81,8 +84,8 @@ MainWindow::~MainWindow() {
 }
 
 void MainWindow::buildPages() {
-    auto* analysis = new AnalysisPage(m_scanner.get(), m_systemUtils.get(), m_stack);
-    m_pageIndex.insert(QStringLiteral("analysis"), m_stack->addWidget(analysis));
+    m_analysisPage = new AnalysisPage(m_scanner.get(), m_systemUtils.get(), m_scanStore, m_stack);
+    m_pageIndex.insert(QStringLiteral("analysis"), m_stack->addWidget(m_analysisPage));
 
     m_pageIndex.insert(
         QStringLiteral("cleanup"),
@@ -95,14 +98,14 @@ void MainWindow::buildPages() {
              tr("Dry-run plan with per-item selection and estimated reclaimable bytes."),
              tr("Safety-gated deleter: protected paths, no symlink following, per-item failures.")})));
 
-    m_pageIndex.insert(
-        QStringLiteral("large-files"),
-        m_stack->addWidget(makePage(
-            m_stack, tr("Large Files"),
-            tr("The biggest files on a volume, without hunting through folders."), tr("M2"),
-            {tr("Top-N projection over the same scan index used by Space Analysis."),
-             tr("Sort by size, age or location; open in the file manager."),
-             tr("Direct deletion is deferred to the M3 safety layer.")})));
+    auto* largeFiles = new LargeFilesPage(m_systemUtils.get(), m_scanStore, m_stack);
+    connect(largeFiles, &LargeFilesPage::scanRequested, this, [this] {
+        showPage(QStringLiteral("analysis"));
+        if (m_analysisPage != nullptr) {
+            m_analysisPage->startScan();
+        }
+    });
+    m_pageIndex.insert(QStringLiteral("large-files"), m_stack->addWidget(largeFiles));
 
     m_pageIndex.insert(
         QStringLiteral("duplicates"),

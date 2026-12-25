@@ -10,10 +10,10 @@ deletions) and replaces the Tauri/Rust/WebView stack with a native Qt6 binary
 and direct OS interfaces.
 
 **License:** GPL-3.0-or-later. See [LICENSE](LICENSE).
-**Status:** Milestone 2 — real disk scanning on Linux/Android, Windows and
-macOS, wired into a non-blocking Qt6 UI with live progress and cancellation.
-Cleanup, duplicate detection and the uninstaller remain stubbed for later
-milestones.
+**Status:** Milestone 3 — real scanning plus an interactive analysis UI:
+treemap/sunburst drill-down, Top-N large files, category filters, in-session
+history, and JSON/Markdown export. Cleanup, duplicate detection and the
+uninstaller remain stubbed for later milestones.
 
 ---
 
@@ -31,17 +31,18 @@ milestones.
 * **Readable layering.** OS-specific code lives only in `platform/<os>/`; the
   core is Qt-free and testable; the UI sees interfaces only.
 
-## Current state (M2)
+## Current state (M3)
 
 | Area | State |
 | --- | --- |
 | CMake build (C++20 / C17, Qt6 Widgets + Concurrent) | working |
 | `core/` contracts: `FileNode`, `IDiskScanner`, `ICleanupEngine`, `IDuplicateFinder`, `ISystemUtils` | complete, Qt-free |
+| `core/` analysis algorithms: file categories, Top-N large files, squarified treemap, sunburst layout, JSON/Markdown export | complete, Qt-free |
 | `platform/unix/linux/` | parallel `openat`/`getdents64`/`statx` scanner, `fstatat`/`stat64` fallback, Android storage roots; cleanup/duplicates stubbed |
 | `platform/windows/` | NTFS USN fast path + parallel `FindFirstFileExW` walker (Windows 7+); cleanup/duplicates stubbed |
 | `platform/unix/macos/` | `getattrlistbulk` scanner + `getfsstat` volumes, APFS firmlink/dataless awareness (APPLE-only) |
-| `ui/` | sidebar shell, Space Analysis page with threaded scan, live progress, cancel, coverage panel |
-| `rules/` | schema documented, one sample rule, loader arrives in M3 |
+| `ui/` | sidebar shell, threaded Space Analysis with interactive treemap/sunburst, breadcrumb/zoom, history, export; Large Files table with filters and file-manager reveal |
+| `rules/` | schema documented, one sample rule, loader arrives in M4 |
 
 The Space Analysis page is really wired: it lists the machine's volumes, runs
 `IDiskScanner::scan()` on a `QtConcurrent` worker and publishes progress through
@@ -94,7 +95,8 @@ Run the tests:
 ctest --test-dir build/debug --output-on-failure
 ```
 
-Suite: `core_file_node`, `platform_backend`, `ui_smoke`, `ui_scan` (mid-scan
+Suite: `core_file_node`, `large_files`, `treemap_layout`, `sunburst_layout`, `scan_export`,
+`platform_backend`, `ui_smoke`, `ui_treemap`, `ui_sunburst`, `ui_scan` (mid-scan
 teardown) and `linux_scanner` (aggregation, hardlinks, symlinks, permissions,
 cancellation, statx/fstatat equivalence).
 
@@ -170,11 +172,11 @@ rivadisk`, with exactly one platform library compiled per build.
 | --- | --- |
 | M1 ✅ | Architecture, CMake targets, interfaces, platform stubs, Qt6 shell. |
 | **M2 ✅** | Linux/Android, Windows and macOS scanners, threaded UI with live progress/cancel, coverage UI. |
-| M2.1 | Treemap zoom/breadcrumb polish and JSON/Markdown export. |
-| M3 | TOML rule loader, matcher engine, dry-run planner, safe deleter, history. |
-| M4 | Duplicate finder with hash cache and smart selection. |
-| M5 | Uninstaller, startup manager, privacy cleaner, elevated helper. |
-| M6 | History comparison, localization, packaging, headless CLI. |
+| **M3 ✅** | Interactive treemap/sunburst drill-down, Top-N large files with filters, file categories, in-session history, JSON/Markdown export, file-manager reveal. |
+| M4 | TOML rule loader, matcher engine, dry-run planner, safe deleter, cleanup history. |
+| M5 | Duplicate finder with hash cache and smart selection. |
+| M6 | Uninstaller, startup manager, privacy cleaner, elevated helper. |
+| M7 | History comparison, localization, packaging, headless CLI. |
 
 ## Credits and license
 

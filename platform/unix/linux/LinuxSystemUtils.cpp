@@ -4,8 +4,10 @@
 
 #include <sys/statvfs.h>
 #include <sys/utsname.h>
+#include <sys/wait.h>
 #include <unistd.h>
 
+#include <cerrno>
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
@@ -207,6 +209,44 @@ std::filesystem::path LinuxSystemUtils::tempDirectory() const {
 
 bool LinuxSystemUtils::isElevated() const noexcept {
     return ::geteuid() == 0;
+}
+
+bool LinuxSystemUtils::openInFileManager(const std::filesystem::path& target) const {
+#if defined(__ANDROID__)
+    // Android needs an Intent/JNI bridge owned by the Qt activity; the plain
+    // POSIX backend cannot start one.
+    (void)target;
+    return false;
+#else
+    if (target.empty()) {
+        return false;
+    }
+    std::error_code error;
+    std::filesystem::path directory = target;
+    if (!std::filesystem::is_directory(target, error)) {
+        directory = target.parent_path();
+    }
+    if (directory.empty()) {
+        directory = "/";
+    }
+    const std::string path = directory.string();
+    const pid_t pid = ::fork();
+    if (pid < 0) {
+        return false;
+    }
+    if (pid == 0) {
+        const pid_t grandchild = ::fork();
+        if (grandchild == 0) {
+            ::execlp("xdg-open", "xdg-open", path.c_str(), static_cast<char*>(nullptr));
+            ::_exit(127);
+        }
+        ::_exit(0);
+    }
+    int status = 0;
+    while (::waitpid(pid, &status, 0) < 0 && errno == EINTR) {
+    }
+    return WIFEXITED(status) && WEXITSTATUS(status) == 0;
+#endif
 }
 
 std::filesystem::path LinuxSystemUtils::resolvePathTemplate(std::string_view tmpl) const {

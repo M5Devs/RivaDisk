@@ -22,6 +22,7 @@ public:
     [[nodiscard]] std::filesystem::path tempDirectory() const override;
 
     [[nodiscard]] bool isElevated() const noexcept override;
+    [[nodiscard]] bool openInFileManager(const std::filesystem::path& target) const override;
 
     [[nodiscard]] std::filesystem::path resolvePathTemplate(std::string_view tmpl) const override;
 };

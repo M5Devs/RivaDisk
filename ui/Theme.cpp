@@ -174,7 +174,7 @@ QCheckBox {
     spacing: 6px;
 }
 
-QTreeView {
+QTreeView, QTableView {
     background-color: #121722;
     border: 1px solid #232a38;
     border-radius: 8px;
@@ -182,11 +182,11 @@ QTreeView {
     outline: none;
 }
 
-QTreeView::item {
+QTreeView::item, QTableView::item {
     padding: 4px 6px;
 }
 
-QTreeView::item:selected {
+QTreeView::item:selected, QTableView::item:selected {
     background-color: #1d2b47;
     color: #ffffff;
 }

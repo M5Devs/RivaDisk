@@ -6,8 +6,10 @@
 #include <sys/mount.h>
 #include <sys/param.h>
 #include <sys/utsname.h>
+#include <sys/wait.h>
 #include <unistd.h>
 
+#include <cerrno>
 #include <cstdlib>
 #include <optional>
 #include <string>
@@ -131,6 +133,36 @@ std::filesystem::path MacOSSystemUtils::tempDirectory() const {
 
 bool MacOSSystemUtils::isElevated() const noexcept {
     return ::geteuid() == 0;
+}
+
+bool MacOSSystemUtils::openInFileManager(const std::filesystem::path& target) const {
+    if (target.empty()) {
+        return false;
+    }
+    std::error_code error;
+    const bool directory = std::filesystem::is_directory(target, error);
+    const std::string path = target.string();
+    const pid_t pid = ::fork();
+    if (pid < 0) {
+        return false;
+    }
+    if (pid == 0) {
+        const pid_t grandchild = ::fork();
+        if (grandchild == 0) {
+            if (directory) {
+                ::execl("/usr/bin/open", "open", path.c_str(), static_cast<char*>(nullptr));
+            } else {
+                ::execl("/usr/bin/open", "open", "-R", path.c_str(),
+                        static_cast<char*>(nullptr));
+            }
+            ::_exit(127);
+        }
+        ::_exit(0);
+    }
+    int status = 0;
+    while (::waitpid(pid, &status, 0) < 0 && errno == EINTR) {
+    }
+    return WIFEXITED(status) && WEXITSTATUS(status) == 0;
 }
 
 std::filesystem::path MacOSSystemUtils::resolvePathTemplate(std::string_view tmpl) const {

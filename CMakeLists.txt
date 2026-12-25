@@ -33,8 +33,13 @@ endfunction()
 # ---------------------------------------------------------------------------
 add_library(rivadisk_core STATIC
     core/FileNode.cpp
+    core/FileCategories.cpp
     core/Formatting.cpp
-    core/Paths.cpp)
+    core/LargeFiles.cpp
+    core/Paths.cpp
+    core/ScanExport.cpp
+    core/SunburstLayout.cpp
+    core/TreemapLayout.cpp)
 
 target_include_directories(rivadisk_core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
 target_compile_features(rivadisk_core PUBLIC cxx_std_20)
@@ -84,7 +89,7 @@ if(UNIX)
 endif()
 
 if(WIN32)
-    target_link_libraries(rivadisk_platform PUBLIC advapi32)
+    target_link_libraries(rivadisk_platform PUBLIC advapi32 shell32)
 endif()
 
 # ---------------------------------------------------------------------------
@@ -95,9 +100,12 @@ add_library(rivadisk_ui STATIC
     ui/Sidebar.cpp
     ui/PlaceholderPage.cpp
     ui/TreemapView.cpp
+    ui/SunburstView.cpp
+    ui/LargeFilesPage.cpp
     ui/AnalysisPage.cpp
     ui/AboutPage.cpp
-    ui/MainWindow.cpp)
+    ui/MainWindow.cpp
+    ui/ScanStore.hpp)
 
 target_link_libraries(rivadisk_ui PUBLIC
     rivadisk_platform
@@ -125,6 +133,26 @@ if(BUILD_TESTING)
     rivadisk_set_warnings(rivadisk_core_tests)
     add_test(NAME core_file_node COMMAND rivadisk_core_tests)
 
+    add_executable(rivadisk_large_files_tests tests/large_files_test.cpp)
+    target_link_libraries(rivadisk_large_files_tests PRIVATE rivadisk_core)
+    rivadisk_set_warnings(rivadisk_large_files_tests)
+    add_test(NAME large_files COMMAND rivadisk_large_files_tests)
+
+    add_executable(rivadisk_treemap_layout_tests tests/treemap_layout_test.cpp)
+    target_link_libraries(rivadisk_treemap_layout_tests PRIVATE rivadisk_core)
+    rivadisk_set_warnings(rivadisk_treemap_layout_tests)
+    add_test(NAME treemap_layout COMMAND rivadisk_treemap_layout_tests)
+
+    add_executable(rivadisk_sunburst_layout_tests tests/sunburst_layout_test.cpp)
+    target_link_libraries(rivadisk_sunburst_layout_tests PRIVATE rivadisk_core)
+    rivadisk_set_warnings(rivadisk_sunburst_layout_tests)
+    add_test(NAME sunburst_layout COMMAND rivadisk_sunburst_layout_tests)
+
+    add_executable(rivadisk_scan_export_tests tests/scan_export_test.cpp)
+    target_link_libraries(rivadisk_scan_export_tests PRIVATE rivadisk_core)
+    rivadisk_set_warnings(rivadisk_scan_export_tests)
+    add_test(NAME scan_export COMMAND rivadisk_scan_export_tests)
+
     add_executable(rivadisk_platform_tests tests/platform_integration_test.cpp)
     target_link_libraries(rivadisk_platform_tests PRIVATE rivadisk_platform)
     rivadisk_set_warnings(rivadisk_platform_tests)
@@ -132,6 +160,20 @@ if(BUILD_TESTING)
 
     add_test(NAME ui_smoke COMMAND rivadisk --smoke-test)
     set_tests_properties(ui_smoke PROPERTIES
+        ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+
+    add_executable(rivadisk_ui_treemap_tests tests/ui_treemap_test.cpp)
+    target_link_libraries(rivadisk_ui_treemap_tests PRIVATE rivadisk_ui)
+    rivadisk_set_warnings(rivadisk_ui_treemap_tests)
+    add_test(NAME ui_treemap COMMAND rivadisk_ui_treemap_tests)
+    set_tests_properties(ui_treemap PROPERTIES
+        ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+
+    add_executable(rivadisk_ui_sunburst_tests tests/ui_sunburst_test.cpp)
+    target_link_libraries(rivadisk_ui_sunburst_tests PRIVATE rivadisk_ui)
+    rivadisk_set_warnings(rivadisk_ui_sunburst_tests)
+    add_test(NAME ui_sunburst COMMAND rivadisk_ui_sunburst_tests)
+    set_tests_properties(ui_sunburst PROPERTIES
         ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 
     add_executable(rivadisk_ui_scan_tests tests/ui_scan_test.cpp)

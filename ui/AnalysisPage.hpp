@@ -1,17 +1,18 @@
 // RivaDisk - GPLv3 - see LICENSE
 // Space analysis page: scope selection, background scan, live progress, cancel,
-// ranked folder list and treemap. The scanner runs on a QtConcurrent worker so
-// the GUI thread never blocks.
+// folder tree, treemap/sunburst drill-down, scan history and exports.
 
 #pragma once
 
 #include <QElapsedTimer>
 #include <QFuture>
+#include <QHash>
 #include <QObject>
 #include <QWidget>
 
 #include <cstddef>
 #include <memory>
+#include <vector>
 
 #include "core/IDiskScanner.hpp"
 #include "core/ISystemUtils.hpp"
@@ -21,6 +22,7 @@ class QComboBox;
 class QLabel;
 class QLineEdit;
 class QPushButton;
+class QStackedWidget;
 class QStandardItem;
 class QStandardItemModel;
 class QTimer;
@@ -28,6 +30,8 @@ class QTreeView;
 
 namespace rivadisk::ui {
 
+class ScanStore;
+class SunburstView;
 class TreemapView;
 
 /// Lives in the GUI thread; the worker publishes into it through queued
@@ -55,7 +59,8 @@ class AnalysisPage final : public QWidget {
     Q_OBJECT
 
 public:
-    AnalysisPage(IDiskScanner* scanner, ISystemUtils* systemUtils, QWidget* parent = nullptr);
+    AnalysisPage(IDiskScanner* scanner, ISystemUtils* systemUtils, ScanStore* store = nullptr,
+                 QWidget* parent = nullptr);
     ~AnalysisPage() override;
 
 public slots:
@@ -69,17 +74,42 @@ signals:
 private slots:
     void onProgress();
     void onFinished();
+    void onTreeSelectionChanged();
+    void onChartSelection(const rivadisk::FileNode* node);
+    void onZoomChanged(const rivadisk::FileNode* node);
+    void onViewChanged(int index);
+    void onHistoryChanged(int index);
+    void onBreadcrumbActivated(const QString& link);
+    void zoomUp();
+    void resetZoom();
+    void exportJson();
+    void exportMarkdown();
 
 private:
+    struct HistoryEntry {
+        std::shared_ptr<const ScanResult> result;
+        QString label;
+    };
+
     void cancelScan();
     void updateLiveSummary();
+    void displayResult(const std::shared_ptr<const ScanResult>& result);
     void populateTree();
-    void appendNode(const FileNode& node, QStandardItem* parentRow);
+    void appendNode(const FileNode& node, QStandardItem* parentRow, const FileNode* parentNode);
+    void updateBreadcrumb(const FileNode* root);
+    void setZoomBoth(const FileNode* root);
+    void selectTreeItem(const FileNode* node);
+    void updateExportButtons();
+    void rebuildHistoryCombo();
+    void addHistoryEntry(const std::shared_ptr<const ScanResult>& result);
+    [[nodiscard]] std::vector<const FileNode*> pathTo(const FileNode* node) const;
+    [[nodiscard]] const FileNode* parentOf(const FileNode* node) const;
     void showMessage(const QString& text);
     void hideMessage();
 
     IDiskScanner* m_scanner = nullptr;
     ISystemUtils* m_systemUtils = nullptr;
+    ScanStore* m_store = nullptr;
 
     QComboBox* m_volumeCombo = nullptr;
     QLineEdit* m_pathEdit = nullptr;
@@ -91,7 +121,18 @@ private:
     QLabel* m_coverage = nullptr;
     QTreeView* m_tree = nullptr;
     QStandardItemModel* m_model = nullptr;
+
+    QComboBox* m_viewCombo = nullptr;
+    QStackedWidget* m_chartStack = nullptr;
     TreemapView* m_treemap = nullptr;
+    SunburstView* m_sunburst = nullptr;
+    QLabel* m_breadcrumb = nullptr;
+    QPushButton* m_upButton = nullptr;
+    QPushButton* m_resetButton = nullptr;
+
+    QComboBox* m_historyCombo = nullptr;
+    QPushButton* m_exportJson = nullptr;
+    QPushButton* m_exportMarkdown = nullptr;
 
     QTimer* m_uiTimer = nullptr;
     QElapsedTimer m_scanClock;
@@ -99,6 +140,13 @@ private:
     std::shared_ptr<ScanBridge> m_bridge;
     std::shared_ptr<const ScanResult> m_result;
     std::size_t m_treeRows = 0;
+
+    QHash<const FileNode*, QStandardItem*> m_itemByNode;
+    QHash<const FileNode*, const FileNode*> m_parentByNode;
+    std::vector<const FileNode*> m_crumbNodes;
+    std::vector<HistoryEntry> m_history;
+    bool m_syncingSelection = false;
+    bool m_loadingHistory = false;
 };
 
 }  // namespace rivadisk::ui

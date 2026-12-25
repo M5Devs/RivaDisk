@@ -1,6 +1,6 @@
 # RivaDisk Architecture
 
-> **Status: Milestone 1 (analysis & core skeleton).** This document records what
+> **Status: Milestone 3 (interactive analysis UI).** This document records what
 > MangoDisk does, how RivaDisk reproduces those features in C/C++ and Qt6, and
 > what is intentionally still a stub. RivaDisk is licensed GPL-3.0-or-later,
 > the same license as its upstream inspiration, so rule data and design ideas
@@ -179,22 +179,24 @@ with the coverage notice below the chart.
 * Rule data stays declarative TOML so adding a cache target needs no rebuild.
 * Same GPL-3.0-or-later license, with credit to MangoDisk.
 
-**Non-goals for M2**
+**Non-goals for M3**
 
-* No deleting, duplicate hashing or TOML rule parsing (M3/M4).
+* No deleting, duplicate hashing or TOML rule parsing (M4/M5).
 * No tray/floating monitor, no AI explanations, no localization yet.
 
 ### 2.2 Layer diagram
 
 ```text
 ┌──────────────────────────── ui/ (Qt6 Widgets) ────────────────────────────┐
-│ MainWindow · Sidebar · AnalysisPage · TreemapView · PlaceholderPage       │
+│ MainWindow · Sidebar · AnalysisPage · TreemapView · SunburstView ·         │
+│ LargeFilesPage · ScanStore · PlaceholderPage                               │
 │                 ▲ interfaces only                    │ createPlatformFactory
 └─────────────────┼────────────────────────────────────┼────────────────────┘
 ┌─────────────────┴───── core/ (Qt-free, C++20) ───────┴────────────────────┐
 │ Types · FileNode · Formatting · CleanupTypes · DuplicateTypes ·           │
-│ SystemTypes · IDiskScanner · ICleanupEngine · IDuplicateFinder ·          │
-│ ISystemUtils · IPlatformFactory                                          │
+│ SystemTypes · FileCategories · LargeFiles · TreemapLayout ·               │
+│ SunburstLayout · ScanExport · IDiskScanner · ICleanupEngine ·              │
+│ IDuplicateFinder · ISystemUtils · IPlatformFactory                        │
 └─────────────────▲────────────────────────────────────▲────────────────────┘
    ┌───────────────────────┐  ┌───────────────────────┐  ┌───────────────────────┐
    │ platform/unix/linux   │  │ platform/unix/macos   │  │ platform/windows      │
@@ -214,13 +216,15 @@ covers Android).
 
 | MangoDisk feature | RivaDisk milestone | Core contract | Platform hook |
 | --- | --- | --- | --- |
-| Space analysis (treemap/sunburst) | M2 ✅ | `IDiskScanner`, `ScanResult`, `FileNode` | Linux `getdents64`/`statx`; Windows MFT/USN; macOS `getattrlistbulk` |
+| Space analysis (treemap/sunburst) | M3 ✅ | `IDiskScanner`, `ScanResult`, `FileNode`, `TreemapLayout` | Linux `getdents64`/`statx`; Windows MFT/USN; macOS `getattrlistbulk` |
 | Coverage / omissions | M2 ✅ | `ScanCoverage` | per-`errno`/`GetLastError` mapping |
-| Large files | M2 (view over scan) | `FileNode` + UI projection | — |
-| Deep cleanup + TOML rules | M3 | `ICleanupEngine`, `CleanupRule` | template roots per OS |
-| Duplicate finder | M4 | `IDuplicateFinder` | statx inode / `FILE_ID_INFO` |
-| Uninstaller, startup, privacy | M5 | new `IApplicationInventory`, `IStartupManager`, `IPrivacyCleaner` | registry/launchd/XDG |
-| History, export (JSON/Markdown) | M6 | `IHistoryStore`, exporter | — |
+| Large files | M3 ✅ | `LargeFiles` (bounded min-heap) | file metadata from the scan |
+| File categories / color coding | M3 ✅ | `FileCategories` | — |
+| Scan export (JSON/Markdown) | M3 ✅ | `ScanExport` | — |
+| Deep cleanup + TOML rules | M4 | `ICleanupEngine`, `CleanupRule` | template roots per OS |
+| Duplicate finder | M5 | `IDuplicateFinder` | statx inode / `FILE_ID_INFO` |
+| Uninstaller, startup, privacy | M6 | new `IApplicationInventory`, `IStartupManager`, `IPrivacyCleaner` | registry/launchd/XDG |
+| History comparison | M7 | `IHistoryStore` | — |
 | Live monitoring | later | `ISystemMonitor` | per-OS counters |
 
 ### 2.4 Data model
@@ -262,7 +266,7 @@ Rules: no widget touch from a worker, progress coalesced to ≤10 Hz, cancellati
 checked once per directory batch, and a cancelled scan returns partial results
 with `cancelled = true` instead of throwing.
 
-### 2.6 Cleanup rule pipeline (M3 target)
+### 2.6 Cleanup rule pipeline (M4 target)
 
 ```text
 rules/<os>/<category>/*.toml
@@ -287,7 +291,7 @@ Safety invariants are enforced in the engine, not the UI:
 5. Existing rules keep MangoDisk's `risk` vocabulary so imported rule data maps
    1:1.
 
-### 2.7 Duplicate strategy (M4 target)
+### 2.7 Duplicate strategy (M5 target)
 
 1. Group files by exact size (skip `< minimumFileSize`).
 2. Hash only groups with ≥2 members, reading a 64 KiB prefix first, then full
@@ -297,7 +301,7 @@ Safety invariants are enforced in the engine, not the UI:
 4. Smart selection keeps the oldest copy outside temporary directories and marks
    the rest as reclaimable.
 
-### 2.8 UI composition (M2)
+### 2.8 UI composition (M3)
 
 ```text
 QMainWindow
@@ -308,20 +312,31 @@ QMainWindow
 │   ├── group System       Uninstaller · Startup Items · Optimization · Maintenance
 │   └── footer             History · Settings
 ├── QStackedWidget
-│   ├── AnalysisPage        scope row + scan button + folder tree + treemap
+│   ├── AnalysisPage        scope + history/export + folder tree + chart stack
+│   ├── LargeFilesPage      Top-N table, category/min-size/search filters
 │   ├── PlaceholderPages    planned-feature notes per milestone
 │   └── AboutPage           backend identity, capabilities, license credit
 └── QStatusBar              backend id · privilege level · GPLv3
 ```
 
-`AnalysisPage` is the only page wired to a backend in M2. It lists real volumes
-from `ISystemUtils::volumes()` and runs `IDiskScanner::scan()` on a
-`QtConcurrent` worker. Progress is published through a `ScanBridge` object that
-lives in the GUI thread: the worker posts copies of `ScanProgress` with
-`QMetaObject::invokeMethod(..., Qt::QueuedConnection)`, so no scan data is read
-from two threads. The page refreshes the live summary every 200 ms, keeps the
-window responsive, supports Cancel, shows partial results after cancellation,
-and joins the worker in its destructor before `MainWindow` releases the scanner.
+`AnalysisPage` lists real volumes from `ISystemUtils::volumes()` and runs
+`IDiskScanner::scan()` on a `QtConcurrent` worker. Progress is published through
+a `ScanBridge` object that lives in the GUI thread: the worker posts copies of
+`ScanProgress` with `QMetaObject::invokeMethod(..., Qt::QueuedConnection)`, so no
+scan data is read from two threads. The page refreshes the live summary every
+200 ms, supports Cancel, shows partial results after cancellation, and joins the
+worker in its destructor before `MainWindow` releases the scanner.
+
+The M3 chart area is a `QStackedWidget` holding a cached squarified `TreemapView`
+and a concentric `SunburstView`. Both share the same `FileNode` pointers, support
+hover tooltips, single-click selection synchronized with the folder tree, and
+double-click drill-down. Breadcrumb links, Up/Reset, and the tree all call the
+same zoom path, so the two charts never disagree. A `ScanStore` shares the
+immutable latest `ScanResult` with `LargeFilesPage`; selecting an older scan from
+the history combo swaps the same snapshot into both pages without rescanning.
+Exports project the retained snapshot to JSON or Markdown; they never touch the
+filesystem again. `ISystemUtils::openInFileManager()` reveals a file or folder
+through `xdg-open` (Linux), `open`/`-R` (macOS), or `ShellExecuteW` (Windows).
 
 Theming is a single Qt style sheet (`ui/Theme.cpp`) with the neutral dark
 palette and card-style panels MangoDisk uses; no external assets are required.
@@ -390,7 +405,7 @@ accounting, symlink/reparse omission, and cooperative cancellation.
   is compiled only on `APPLE`; the scanner is additionally wrapped in
   `#if defined(__APPLE__)` so an accidental glob on Linux produces an empty TU.
 
-### 2.10 Platform backend status (M2)
+### 2.10 Platform backend status (M3)
 
 | Capability | `platform/unix/linux` | `platform/windows` | `platform/unix/macos` |
 | --- | --- | --- | --- |
@@ -398,13 +413,15 @@ accounting, symlink/reparse omission, and cooperative cancellation.
 | Home/temp, templates | implemented (`HOME`, `TMPDIR`, XDG, `${android_storage}`) | implemented (`USERPROFILE`, `GetTempPathW`) | implemented (`HOME`/`getpwuid`, `confstr`, Library dirs) |
 | Elevation | `geteuid` | `TokenElevation` | `geteuid` |
 | Disk scanning | implemented: parallel `getdents64` + `statx`, fstatat/stat64 fallback | implemented: NTFS USN fast path + `FindFirstFileExW` fallback | implemented: `getattrlistbulk` + firmlink awareness (compiled on macOS only) |
-| Cleanup engine | empty rule set, `E_NOT_IMPLEMENTED` (M3) | same | same |
-| Duplicate finder | `E_NOT_IMPLEMENTED` (M4) | same | same |
-| Startup/uninstall/privacy | M5 | M5 | M5 |
+| Cleanup engine | empty rule set, `E_NOT_IMPLEMENTED` (M4) | same | same |
+| Duplicate finder | `E_NOT_IMPLEMENTED` (M5) | same | same |
+| Startup/uninstall/privacy | M6 | M6 | M6 |
 
-Verification in this repository's Linux CI environment: Linux scan engine is
-covered by 5 CTest suites (real filesystem, hardlinks, symlinks, permissions,
-cancellation, statx/fstatat equivalence, UI teardown); Windows sources are
+Verification in this repository's Linux environment: the scan engine plus M3
+algorithms and widgets are covered by 11 CTest suites (real filesystem,
+hardlinks, symlinks, permissions, cancellation, statx/fstatat equivalence, Top-N
+ordering/filtering, treemap area coverage/aspect ratio, sunburst ring/span geometry, export round-trips,
+treemap/sunburst rendering and zoom, UI teardown); Windows sources are
 cross-checked with `x86_64-w64-mingw32-g++ -fsyntax-only`; macOS sources cannot
 be compiled without an Apple SDK and remain CI-gated by the `APPLE` branch.
 
@@ -413,12 +430,12 @@ be compiled without an Apple SDK and remain CI-gated by the `APPLE` branch.
 | Milestone | Scope |
 | --- | --- |
 | M1 ✅ | Architecture, CMake targets, core contracts, platform stubs, Qt6 shell, verified build. |
-| **M2 (this) ✅** | Parallel Linux/Android scanner, Windows NTFS/USN fast path + walker, macOS `getattrlistbulk`, background UI with live progress/cancel, coverage UI, verifiable tests. |
-| M2.1 | Treemap zoom/breadcrumb polish and JSON/Markdown export (deferred from M2). |
-| M3 | TOML rule loader + validator, applicability/matcher engine, dry-run planner, native deleter, result history. |
-| M4 | Duplicate finder with hash cache and smart selection. |
-| M5 | Uninstaller, startup manager, privacy cleaner, elevated helper process. |
-| M6 | History/compare, localization, packaging (AppImage/DEB, MSI), CLI. |
+| **M2 ✅** | Parallel Linux/Android scanner, Windows NTFS/USN fast path + walker, macOS `getattrlistbulk`, background UI with live progress/cancel, coverage UI, verifiable tests. |
+| **M3 (this) ✅** | File categories, bounded Top-N large files, squarified treemap, interactive treemap/sunburst with breadcrumb drill-down, large-files table, in-session history, JSON/Markdown export, file-manager reveal. |
+| M4 | TOML rule loader + validator, applicability/matcher engine, dry-run planner, native deleter, cleanup history. |
+| M5 | Duplicate finder with hash cache and smart selection. |
+| M6 | Uninstaller, startup manager, privacy cleaner, elevated helper process. |
+| M7 | History/compare, localization, packaging (AppImage/DEB, MSI), CLI. |
 
 ### 2.12 Build and layout
 
@@ -495,5 +512,5 @@ endif()
 * RivaDisk contains no MangoDisk source code. The rule vocabulary and JSON field names
   were studied for interoperability; any TOML rule files imported later remain
   GPL-3.0 and must keep their provenance notice.
-* Third-party code planned: Qt6 (LGPLv3/GPLv3), toml++ (MIT) for M3. Both are
+* Third-party code planned: Qt6 (LGPLv3/GPLv3), toml++ (MIT) for M4. Both are
   license-compatible with GPLv3; Qt6 is used dynamically.
