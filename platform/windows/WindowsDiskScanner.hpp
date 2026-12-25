@@ -1,7 +1,7 @@
 // RivaDisk - GPLv3 - see LICENSE
-// Milestone 1 skeleton. M2 will read the NTFS Master File Table once through
-// FSCTL_ENUM_USN_DATA (falling back to a Win32 walk on ReFS/FAT), reconstruct
-// the directory tree from parent references and aggregate in parallel.
+// M2: NTFS fast path through FSCTL_ENUM_USN_DATA with OpenFileById() size
+// queries, plus a parallel FindFirstFileExW walker for non-NTFS, non-elevated
+// or subdirectory scans. Reparse points are never traversed.
 
 #pragma once
 
@@ -24,6 +24,7 @@ public:
 
 private:
     std::atomic_bool m_cancelled{false};
+    std::atomic_bool m_cancelPending{false};
     std::atomic_bool m_scanning{false};
 };
 

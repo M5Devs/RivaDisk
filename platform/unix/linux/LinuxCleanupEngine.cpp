@@ -1,20 +1,20 @@
 // RivaDisk - GPLv3 - see LICENSE
 
-#include "platform/unix/UnixCleanupEngine.hpp"
+#include "platform/unix/linux/LinuxCleanupEngine.hpp"
 
-namespace rivadisk::unix {
+namespace rivadisk::linux {
 
-std::string_view UnixCleanupEngine::backendName() const noexcept {
+std::string_view LinuxCleanupEngine::backendName() const noexcept {
     return "unix/cleanup";
 }
 
-std::vector<CleanupRule> UnixCleanupEngine::loadRules() const {
+std::vector<CleanupRule> LinuxCleanupEngine::loadRules() const {
     // M3 reads rules/linux/**/*.toml through the TOML loader. Returning an
     // empty set (instead of invented rules) keeps M1 honest.
     return {};
 }
 
-CleanupScanResult UnixCleanupEngine::scan(const std::vector<CleanupRule>& /*rules*/,
+CleanupScanResult LinuxCleanupEngine::scan(const std::vector<CleanupRule>& /*rules*/,
                                           const ProgressCallback& progress) {
     m_cancelled.store(false, std::memory_order_relaxed);
 
@@ -32,7 +32,7 @@ CleanupScanResult UnixCleanupEngine::scan(const std::vector<CleanupRule>& /*rule
     return result;
 }
 
-CleanupOutcome UnixCleanupEngine::execute(const CleanupRequest& request,
+CleanupOutcome LinuxCleanupEngine::execute(const CleanupRequest& request,
                                           const ProgressCallback& progress) {
     CleanupOutcome outcome;
     outcome.dryRun = request.dryRun;
@@ -49,8 +49,8 @@ CleanupOutcome UnixCleanupEngine::execute(const CleanupRequest& request,
     return outcome;
 }
 
-void UnixCleanupEngine::requestCancel() {
+void LinuxCleanupEngine::requestCancel() {
     m_cancelled.store(true, std::memory_order_relaxed);
 }
 
-}  // namespace rivadisk::unix
+}  // namespace rivadisk::linux

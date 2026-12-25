@@ -65,14 +65,19 @@ MainWindow::MainWindow(std::unique_ptr<IPlatformFactory> factory, QWidget* paren
                                           utf8(m_factory->backendId())));
     statusBar()->addWidget(m_statusBackend);
 
-    m_statusScope =
-        new QLabel(tr("Scanner: %1 · M2 pending").arg(utf8(m_scanner->backendName())));
+    m_statusScope = new QLabel(tr("Scanner: %1").arg(utf8(m_scanner->backendName())));
     statusBar()->addPermanentWidget(m_statusScope);
 
     auto* license = new QLabel(tr("GPL-3.0-or-later · inspired by MangoDisk"));
     statusBar()->addPermanentWidget(license);
 
     showPage(QStringLiteral("analysis"));
+}
+
+MainWindow::~MainWindow() {
+    // Destroy pages first: AnalysisPage waits for a running scan while the
+    // scanner owned by this window is still alive.
+    delete takeCentralWidget();
 }
 
 void MainWindow::buildPages() {

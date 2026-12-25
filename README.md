@@ -1,6 +1,6 @@
 # RivaDisk
 
-**A fast, native disk space analyzer and deep cleaner for Linux and Windows.**
+**A fast, native disk space analyzer and deep cleaner for Linux, Windows, macOS and Android.**
 
 RivaDisk is a C++20 / Qt6 reimplementation of the ideas in
 [MangoDisk](https://github.com/harry0703/MangoDisk) — a safety-first disk cleaner
@@ -10,16 +10,20 @@ deletions) and replaces the Tauri/Rust/WebView stack with a native Qt6 binary
 and direct OS interfaces.
 
 **License:** GPL-3.0-or-later. See [LICENSE](LICENSE).
-**Status:** Milestone 1 — architecture, core interfaces and a buildable UI
-skeleton. Scanning, cleanup and duplicate detection are deliberately stubbed.
+**Status:** Milestone 2 — real disk scanning on Linux/Android, Windows and
+macOS, wired into a non-blocking Qt6 UI with live progress and cancellation.
+Cleanup, duplicate detection and the uninstaller remain stubbed for later
+milestones.
 
 ---
 
 ## Why another disk analyzer?
 
 * **Native, not a web app.** Qt6 Widgets, no embedded browser, low memory use.
-* **Syscall-level analysis.** Linux uses `getdents64` / `statx`; Windows will
-  read the NTFS MFT via `FSCTL_ENUM_USN_DATA` instead of walking directories.
+* **Syscall-level analysis.** Linux/Android use `openat` + `getdents64` +
+  `statx` (with `fstatat64` fallback down to Android 4.4); Windows reads the NTFS
+  MFT via `FSCTL_ENUM_USN_DATA` with a `FindFirstFileExW` fallback; macOS uses
+  `getattrlistbulk` with APFS firmlink awareness.
 * **Honest numbers.** Scans report what they could not read (permission denied,
   I/O errors, excluded mounts) instead of silently under-reporting usage.
 * **Safety first.** Cleanup rules are declarative TOML, validated before use,
@@ -27,20 +31,30 @@ skeleton. Scanning, cleanup and duplicate detection are deliberately stubbed.
 * **Readable layering.** OS-specific code lives only in `platform/<os>/`; the
   core is Qt-free and testable; the UI sees interfaces only.
 
-## Current state (M1)
+## Current state (M2)
 
 | Area | State |
 | --- | --- |
-| CMake build (C++20 / C17, Qt6 Widgets) | working |
-| `core/` contracts: `FileNode`, `IDiskScanner`, `ICleanupEngine`, `IDuplicateFinder`, `ISystemUtils` | complete |
-| `platform/unix/` | volume/home/temp/elevation/template expansion implemented; scanner, cleanup and duplicates stubbed |
-| `platform/windows/` | Win32 volumes/home/temp/elevation/template expansion implemented; MFT scanner, cleanup and duplicates stubbed |
-| `ui/` | sidebar shell, Space Analysis page, backend diagnostics, planned-feature pages |
+| CMake build (C++20 / C17, Qt6 Widgets + Concurrent) | working |
+| `core/` contracts: `FileNode`, `IDiskScanner`, `ICleanupEngine`, `IDuplicateFinder`, `ISystemUtils` | complete, Qt-free |
+| `platform/unix/linux/` | parallel `openat`/`getdents64`/`statx` scanner, `fstatat`/`stat64` fallback, Android storage roots; cleanup/duplicates stubbed |
+| `platform/windows/` | NTFS USN fast path + parallel `FindFirstFileExW` walker (Windows 7+); cleanup/duplicates stubbed |
+| `platform/unix/macos/` | `getattrlistbulk` scanner + `getfsstat` volumes, APFS firmlink/dataless awareness (APPLE-only) |
+| `ui/` | sidebar shell, Space Analysis page with threaded scan, live progress, cancel, coverage panel |
 | `rules/` | schema documented, one sample rule, loader arrives in M3 |
 
-The Space Analysis page is really wired: it lists the machine's volumes from the
-platform backend and calls `IDiskScanner::scan()`. The stub answers
-`E_NOT_IMPLEMENTED`, which the page displays verbatim — no fake scan data.
+The Space Analysis page is really wired: it lists the machine's volumes, runs
+`IDiskScanner::scan()` on a `QtConcurrent` worker and publishes progress through
+a GUI-thread bridge. Closing the page or the window cancels and joins the scan.
+Real measurements from this environment: `/usr` (37,247 entries, 3.0 GiB) in
+~165 ms with the debug build and four workers (~225k files/s).
+
+Scope limits kept explicit: the Windows USN path needs NTFS plus an elevated
+process and only applies to a volume root (subdirectories fall back to the
+walker); the walker does not deduplicate hardlinks; macOS sources are guarded by
+`APPLE` and were not compiled in this Linux environment; Android scanning of
+shared storage needs the usual `READ_EXTERNAL_STORAGE` / `MANAGE_EXTERNAL_STORAGE`
+grant.
 
 ## Build
 
@@ -48,7 +62,7 @@ Requirements:
 
 * CMake ≥ 3.21 and Ninja (or another generator)
 * A C++20 compiler: GCC ≥ 11, Clang ≥ 15, MSVC 19.30+
-* Qt6 ≥ 6.4 development packages (`Core`, `Gui`, `Widgets`)
+* Qt6 ≥ 6.4 development packages (`Core`, `Gui`, `Widgets`, `Concurrent`)
 
 Debian/Ubuntu:
 
@@ -80,6 +94,17 @@ Run the tests:
 ctest --test-dir build/debug --output-on-failure
 ```
 
+Suite: `core_file_node`, `platform_backend`, `ui_smoke`, `ui_scan` (mid-scan
+teardown) and `linux_scanner` (aggregation, hardlinks, symlinks, permissions,
+cancellation, statx/fstatat equivalence).
+
+Headless scan benchmark:
+
+```bash
+./build/debug/rivadisk_scan_bench /usr
+./build/debug/rivadisk_scan_bench / --workers 8
+```
+
 ### Windows
 
 ```powershell
@@ -91,6 +116,34 @@ cmake --build build --config Release
 Qt6 must be discoverable through `CMAKE_PREFIX_PATH`, e.g.
 `-DCMAKE_PREFIX_PATH=C:/Qt/6.8.2/msvc2022_64`.
 
+The `platform/windows/` library targets Windows 7+ and imports no Windows
+10-only APIs. The Qt6 GUI itself follows Qt's own platform floor (Windows 10);
+linking `rivadisk_core` + `rivadisk_platform` from a native Win32 front end keeps
+the scanner usable on older systems.
+
+### macOS
+
+```bash
+cmake --preset release -DCMAKE_PREFIX_PATH="$(brew --prefix qt)"
+cmake --build --preset release
+./build/release/rivadisk
+```
+
+### Android
+
+Use Qt's `qt-cmake` wrapper (it supplies the NDK toolchain and Qt host tools):
+
+```bash
+~/Qt/6.8.2/android_arm64_v8a/bin/qt-cmake -S . -B build/android \
+  -DANDROID_ABI=arm64-v8a -DANDROID_PLATFORM=android-21 \
+  -DQT_HOST_PATH=~/Qt/6.8.2/gcc_64
+cmake --build build/android
+```
+
+The Linux/Android backend is selected automatically (`ANDROID` is also `UNIX`).
+Shared-storage scans require the runtime storage permission; Android 4.4/32-bit
+builds use the `stat64` fallback and `_FILE_OFFSET_BITS=64`.
+
 ## Layout
 
 ```text
@@ -99,11 +152,13 @@ RivaDisk/
 ├── CMakePresets.json
 ├── ARCHITECTURE.md         # upstream analysis, design, feature mapping
 ├── core/                   # Qt-free contracts and value types
-├── platform/unix/          # POSIX backend (stubs for M2–M4)
-├── platform/windows/       # Win32/NTFS backend (stubs for M2–M4)
+├── platform/unix/linux/    # Linux + Android scanner/system utils
+├── platform/unix/macos/    # macOS scanner/system utils (APPLE only)
+├── platform/windows/       # Windows 7+ NTFS/USN scanner/system utils
 ├── ui/                     # Qt6 Widgets shell
 ├── rules/                  # declarative cleanup rules (schema + sample)
-└── tests/                  # dependency-free core tests
+├── tools/                  # headless scan benchmark
+└── tests/                  # core, platform, scanner and UI tests
 ```
 
 The target graph is `rivadisk_core → rivadisk_platform → rivadisk_ui →
@@ -113,8 +168,9 @@ rivadisk`, with exactly one platform library compiled per build.
 
 | Milestone | Deliverable |
 | --- | --- |
-| M1 | Architecture, CMake targets, interfaces, platform stubs, Qt6 shell. |
-| M2 | Parallel Linux scanner (`getdents64`/`statx`) and Windows MFT reader, treemap/sunburst, coverage UI, export. |
+| M1 ✅ | Architecture, CMake targets, interfaces, platform stubs, Qt6 shell. |
+| **M2 ✅** | Linux/Android, Windows and macOS scanners, threaded UI with live progress/cancel, coverage UI. |
+| M2.1 | Treemap zoom/breadcrumb polish and JSON/Markdown export. |
 | M3 | TOML rule loader, matcher engine, dry-run planner, safe deleter, history. |
 | M4 | Duplicate finder with hash cache and smart selection. |
 | M5 | Uninstaller, startup manager, privacy cleaner, elevated helper. |

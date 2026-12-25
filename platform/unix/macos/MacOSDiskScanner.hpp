@@ -1,19 +1,20 @@
 // RivaDisk - GPLv3 - see LICENSE
-// Milestone 1 skeleton. The real walker will open directories with openat(2)
-// + O_DIRECTORY and read them with getdents64(2), stat with statx(2)
-// (STATX_BTIME/STATX_ALL) and aggregate in parallel worker threads, mirroring
-// MangoDisk's `mangodisk-platform/src/linux/analysis.rs`.
+// macOS scanner: getattrlistbulk(2) directory enumeration with APFS
+// firmlink/dataless awareness. Strictly guarded by __APPLE__; the build only
+// compiles this directory on APPLE, so Linux/Android/Windows are untouched.
 
 #pragma once
+
+#if defined(__APPLE__)
 
 #include <atomic>
 #include <string_view>
 
 #include "core/IDiskScanner.hpp"
 
-namespace rivadisk::unix {
+namespace rivadisk::macos {
 
-class UnixDiskScanner final : public IDiskScanner {
+class MacOSDiskScanner final : public IDiskScanner {
 public:
     [[nodiscard]] std::string_view backendName() const noexcept override;
 
@@ -25,7 +26,10 @@ public:
 
 private:
     std::atomic_bool m_cancelled{false};
+    std::atomic_bool m_cancelPending{false};
     std::atomic_bool m_scanning{false};
 };
 
-}  // namespace rivadisk::unix
+}  // namespace rivadisk::macos
+
+#endif  // __APPLE__

@@ -9,11 +9,14 @@
 #include <QHeaderView>
 #include <QLabel>
 #include <QLineEdit>
+#include <QMetaObject>
 #include <QPushButton>
 #include <QSplitter>
 #include <QStandardItemModel>
+#include <QTimer>
 #include <QTreeView>
 #include <QVBoxLayout>
+#include <QtConcurrent/QtConcurrentRun>
 
 #include <utility>
 
@@ -28,6 +31,14 @@ constexpr int kMaxTreeRows = 20000;
 
 QString bytesText(ByteCount bytes) {
     return QString::fromStdString(formatByteCount(bytes));
+}
+
+QString shortPath(const std::filesystem::path& path) {
+    const QString text = fromPath(path);
+    if (text.size() <= 84) {
+        return text;
+    }
+    return QStringLiteral("…") + text.right(83);
 }
 
 QString volumeLabel(const VolumeInfo& volume) {
@@ -49,6 +60,16 @@ QFrame* makeCard() {
 }
 
 }  // namespace
+
+void ScanBridge::publishProgress(const ScanProgress& progress) {
+    m_progress = progress;
+    emit progressChanged();
+}
+
+void ScanBridge::publishResult(std::shared_ptr<const ScanResult> result) {
+    m_result = std::move(result);
+    emit finished();
+}
 
 AnalysisPage::AnalysisPage(IDiskScanner* scanner, ISystemUtils* systemUtils, QWidget* parent)
     : QWidget(parent), m_scanner(scanner), m_systemUtils(systemUtils) {
@@ -74,12 +95,14 @@ AnalysisPage::AnalysisPage(IDiskScanner* scanner, ISystemUtils* systemUtils, QWi
     toolbarLayout->addWidget(new QLabel(tr("Scope")));
 
     m_volumeCombo = new QComboBox();
-    m_volumeCombo->setMinimumWidth(300);
+    m_volumeCombo->setMinimumWidth(280);
+    m_volumeCombo->setMaximumWidth(430);
     m_volumeCombo->setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Fixed);
     toolbarLayout->addWidget(m_volumeCombo);
 
     m_pathEdit = new QLineEdit();
     m_pathEdit->setPlaceholderText(tr("/path/to/analyze"));
+    m_pathEdit->setMinimumWidth(150);
     toolbarLayout->addWidget(m_pathEdit, 1);
 
     m_sameFileSystem = new QCheckBox(tr("Same filesystem"));
@@ -125,9 +148,11 @@ AnalysisPage::AnalysisPage(IDiskScanner* scanner, ISystemUtils* systemUtils, QWi
     m_tree->setSelectionBehavior(QAbstractItemView::SelectRows);
     m_tree->setEditTriggers(QAbstractItemView::NoEditTriggers);
     m_tree->header()->setSectionResizeMode(0, QHeaderView::Stretch);
-    m_tree->header()->setSectionResizeMode(1, QHeaderView::ResizeToContents);
-    m_tree->header()->setSectionResizeMode(2, QHeaderView::ResizeToContents);
-    m_tree->header()->setSectionResizeMode(3, QHeaderView::ResizeToContents);
+    m_tree->header()->setSectionResizeMode(1, QHeaderView::Fixed);
+    m_tree->header()->setSectionResizeMode(2, QHeaderView::Fixed);
+    m_tree->header()->resizeSection(1, 74);
+    m_tree->header()->resizeSection(2, 60);
+    m_tree->setColumnHidden(3, true);
     listLayout->addWidget(m_tree, 1);
 
     auto* visualCard = makeCard();
@@ -148,7 +173,7 @@ AnalysisPage::AnalysisPage(IDiskScanner* scanner, ISystemUtils* systemUtils, QWi
 
     splitter->addWidget(listCard);
     splitter->addWidget(visualCard);
-    splitter->setStretchFactor(0, 3);
+    splitter->setStretchFactor(0, 4);
     splitter->setStretchFactor(1, 4);
     layout->addWidget(splitter, 1);
 
@@ -157,6 +182,10 @@ AnalysisPage::AnalysisPage(IDiskScanner* scanner, ISystemUtils* systemUtils, QWi
                                                       static_cast<int>(m_scanner->backendName().size()))));
     m_summary->setObjectName(QStringLiteral("muted"));
     layout->addWidget(m_summary);
+
+    m_uiTimer = new QTimer(this);
+    m_uiTimer->setInterval(200);
+    connect(m_uiTimer, &QTimer::timeout, this, &AnalysisPage::updateLiveSummary);
 
     connect(m_volumeCombo, &QComboBox::currentIndexChanged, this, [this](int index) {
         const QString mount = m_volumeCombo->itemData(index).toString();
@@ -168,10 +197,19 @@ AnalysisPage::AnalysisPage(IDiskScanner* scanner, ISystemUtils* systemUtils, QWi
     connect(m_cancelButton, &QPushButton::clicked, this, &AnalysisPage::cancelScan);
     connect(m_pathEdit, &QLineEdit::returnPressed, this, &AnalysisPage::startScan);
     connect(m_pathEdit, &QLineEdit::textChanged, this, [this](const QString& text) {
-        m_scanButton->setEnabled(!text.trimmed().isEmpty());
+        m_scanButton->setEnabled(!text.trimmed().isEmpty() && !m_scanFuture.isRunning());
     });
 
     refreshVolumes();
+}
+
+AnalysisPage::~AnalysisPage() {
+    if (m_scanFuture.isRunning()) {
+        if (m_scanner != nullptr) {
+            m_scanner->requestCancel();
+        }
+        m_scanFuture.waitForFinished();
+    }
 }
 
 void AnalysisPage::refreshVolumes() {
@@ -184,8 +222,6 @@ void AnalysisPage::refreshVolumes() {
     }
 
     if (volumes.empty()) {
-        // No mount table (containers, unusual kernels): fall back to the user's
-        // home so the page is still usable.
         m_volumeCombo->addItem(tr("Home"), fromPath(m_systemUtils->homeDirectory()));
     }
 
@@ -206,6 +242,9 @@ void AnalysisPage::refreshVolumes() {
 }
 
 void AnalysisPage::startScan() {
+    if (m_scanFuture.isRunning()) {
+        return;
+    }
     const QString scope = m_pathEdit->text().trimmed();
     if (scope.isEmpty()) {
         showMessage(tr("Choose a folder or volume to analyze first."));
@@ -215,78 +254,152 @@ void AnalysisPage::startScan() {
     hideMessage();
     emit scanStarted();
 
-    m_scanButton->setEnabled(false);
-    m_cancelButton->setEnabled(true);
-    m_summary->setText(tr("Scanning %1 …").arg(scope));
-
     ScanOptions options;
     options.root = toPath(scope);
     options.stayOnOneFileSystem = m_sameFileSystem->isChecked();
 
-    const auto progress = [this](const ScanProgress& event) {
-        QString text = tr("%1 · %2 entries · %3")
-                           .arg(QString::fromUtf8(scanPhaseName(event.phase).data(),
-                                                 static_cast<int>(scanPhaseName(event.phase).size())),
-                                QString::number(event.entriesVisited), bytesText(event.bytesDiscovered));
-        if (!event.currentPath.empty()) {
-            text += QStringLiteral(" · ") + fromPath(event.currentPath);
-        }
-        m_summary->setText(text);
-    };
+    m_scanButton->setEnabled(false);
+    m_cancelButton->setEnabled(true);
+    m_treeRows = 0;
+    m_model->removeRows(0, m_model->rowCount());
+    m_treemap->setRoot(nullptr);
+    m_result.reset();
+    m_coverage->setText(tr("Coverage information appears after a scan."));
 
-    // TODO(M2): run on QThreadPool; the contract already supports cancellation
-    // and progress from a non-GUI thread.
-    m_result = m_scanner->scan(options, progress);
+    m_bridge = std::make_shared<ScanBridge>();
+    connect(m_bridge.get(), &ScanBridge::progressChanged, this, &AnalysisPage::onProgress);
+    connect(m_bridge.get(), &ScanBridge::finished, this, &AnalysisPage::onFinished);
 
+    m_scanClock.start();
+    m_uiTimer->start();
+    updateLiveSummary();
+    m_summary->setText(tr("Scanning %1 …").arg(scope));
+
+    IDiskScanner* scanner = m_scanner;
+    std::shared_ptr<ScanBridge> bridge = m_bridge;
+    m_scanFuture = QtConcurrent::run([scanner, bridge, options] {
+        auto result = std::make_shared<ScanResult>(scanner->scan(
+            options, [bridge](const ScanProgress& progress) {
+                QMetaObject::invokeMethod(
+                    bridge.get(),
+                    [bridge, progress] { bridge->publishProgress(progress); },
+                    Qt::QueuedConnection);
+            }, {}));
+        std::shared_ptr<const ScanResult> immutable = std::move(result);
+        QMetaObject::invokeMethod(
+            bridge.get(),
+            [bridge, immutable] { bridge->publishResult(immutable); },
+            Qt::QueuedConnection);
+    });
+}
+
+void AnalysisPage::updateLiveSummary() {
+    if (!m_bridge) {
+        return;
+    }
+    const ScanProgress& progress = m_bridge->progress();
+    QString text = tr("%1 · %2 entries · %3 · %4 ms")
+                       .arg(QString::fromUtf8(scanPhaseName(progress.phase).data(),
+                                              static_cast<int>(scanPhaseName(progress.phase).size())),
+                            QString::number(progress.entriesVisited), bytesText(progress.bytesDiscovered),
+                            QString::number(m_scanClock.elapsed()));
+    if (!progress.currentPath.empty()) {
+        text += QStringLiteral(" · ") + shortPath(progress.currentPath);
+    }
+    m_summary->setText(text);
+}
+
+void AnalysisPage::onProgress() {
+    updateLiveSummary();
+}
+
+void AnalysisPage::onFinished() {
+    m_uiTimer->stop();
     m_cancelButton->setEnabled(false);
-    m_scanButton->setEnabled(true);
+    m_scanButton->setEnabled(!m_pathEdit->text().trimmed().isEmpty());
+    m_result = m_bridge ? m_bridge->result() : nullptr;
 
-    if (!m_result.error.empty()) {
+    if (!m_result) {
+        showMessage(tr("The scanner returned no result."));
+        emit scanFinished(false);
+        return;
+    }
+
+    if (!m_result->error.empty()) {
         showMessage(tr("%1: %2")
-                        .arg(QString::fromStdString(m_result.error.code),
-                             QString::fromStdString(m_result.error.message)));
-        m_summary->setText(m_result.cancelled ? tr("Scan cancelled.") : tr("Scan did not complete."));
+                        .arg(QString::fromStdString(m_result->error.code),
+                             QString::fromStdString(m_result->error.message)));
+        m_summary->setText(m_result->cancelled ? tr("Scan cancelled.") : tr("Scan did not complete."));
         m_treemap->setRoot(nullptr);
         m_coverage->setText(tr("No measurements to show."));
         emit scanFinished(false);
         return;
     }
 
-    populateTree();
-    m_treemap->setRoot(&m_result.tree);
-
-    const QString elapsed = QString::number(m_result.elapsed.count());
-    m_summary->setText(tr("%1 in %2 files · %3 folders · %4 ms")
-                           .arg(bytesText(m_result.tree.allocatedSize),
-                                QString::number(m_result.tree.fileCount),
-                                QString::number(m_result.tree.nodeCount() - 1), elapsed));
-
-    const ScanCoverage& coverage = m_result.coverage;
-    if (coverage.omitted() == 0) {
-        m_coverage->setText(tr("Coverage: complete."));
-    } else {
+    if (m_result->cancelled) {
+        m_summary->setText(tr("Scan cancelled after %1 ms · %2 entries · %3")
+                               .arg(QString::number(m_result->elapsed.count()),
+                                    QString::number(m_result->entriesVisited),
+                                    bytesText(m_result->tree.allocatedSize)));
+        if (m_result->tree.fileCount > 0 || !m_result->tree.children.empty()) {
+            populateTree();
+            m_treemap->setRoot(&m_result->tree);
+        }
+        const ScanCoverage& coverage = m_result->coverage;
         m_coverage->setText(
-            tr("Coverage: %1 items omitted (permission denied %2, read errors %3, excluded %4, "
-               "links/mounts %5, other %6).")
+            tr("Partial coverage: %1 items omitted (permission denied %2, read errors %3, "
+               "excluded %4, links/mounts %5, other %6).")
                 .arg(QString::number(coverage.omitted()), QString::number(coverage.permissionDenied),
                      QString::number(coverage.readErrors), QString::number(coverage.excluded),
                      QString::number(coverage.linksAndMounts), QString::number(coverage.other)));
+        emit scanFinished(false);
+        return;
     }
 
+    populateTree();
+    m_treemap->setRoot(&m_result->tree);
+
+    m_summary->setText(tr("%1 on disk · %2 files · %3 folders · %4 ms")
+                           .arg(bytesText(m_result->tree.allocatedSize),
+                                QString::number(m_result->tree.fileCount),
+                                QString::number(m_result->directoriesVisited),
+                                QString::number(m_result->elapsed.count())));
+
+    const ScanCoverage& coverage = m_result->coverage;
+    if (coverage.omitted() == 0) {
+        m_coverage->setText(tr("Coverage: complete. %1 entries in %2 ms.")
+                                .arg(QString::number(m_result->entriesVisited),
+                                     QString::number(m_result->elapsed.count())));
+    } else {
+        m_coverage->setText(
+            tr("Coverage: %1 items omitted (permission denied %2, read errors %3, excluded %4, "
+               "links/mounts %5, other %6). %7 entries in %8 ms.")
+                .arg(QString::number(coverage.omitted()), QString::number(coverage.permissionDenied),
+                     QString::number(coverage.readErrors), QString::number(coverage.excluded),
+                     QString::number(coverage.linksAndMounts), QString::number(coverage.other),
+                     QString::number(m_result->entriesVisited),
+                     QString::number(m_result->elapsed.count())));
+    }
+
+    hideMessage();
     emit scanFinished(true);
 }
 
 void AnalysisPage::cancelScan() {
-    if (m_scanner != nullptr) {
+    if (m_scanner != nullptr && m_scanFuture.isRunning()) {
         m_scanner->requestCancel();
+        m_cancelButton->setEnabled(false);
         m_summary->setText(tr("Cancelling…"));
     }
 }
 
 void AnalysisPage::populateTree() {
+    if (!m_result) {
+        return;
+    }
     m_model->removeRows(0, m_model->rowCount());
     m_treeRows = 0;
-    appendNode(m_result.tree, m_model->invisibleRootItem());
+    appendNode(m_result->tree, m_model->invisibleRootItem());
     m_tree->expandToDepth(0);
 }
 

@@ -9,9 +9,9 @@
 
 #include "core/IDuplicateFinder.hpp"
 
-namespace rivadisk::unix {
+namespace rivadisk::macos {
 
-class UnixDuplicateFinder final : public IDuplicateFinder {
+class MacOSDuplicateFinder final : public IDuplicateFinder {
 public:
     [[nodiscard]] std::string_view backendName() const noexcept override;
 
@@ -24,4 +24,4 @@ private:
     std::atomic_bool m_cancelled{false};
 };
 
-}  // namespace rivadisk::unix
+}  // namespace rivadisk::macos

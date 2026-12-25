@@ -18,7 +18,7 @@ if(NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYPES)
     set(CMAKE_BUILD_TYPE RelWithDebInfo CACHE STRING "Build type" FORCE)
 endif()
 
-find_package(Qt6 6.4 REQUIRED COMPONENTS Core Gui Widgets)
+find_package(Qt6 6.4 REQUIRED COMPONENTS Core Gui Widgets Concurrent)
 
 function(rivadisk_set_warnings target)
     if(MSVC)
@@ -51,30 +51,37 @@ rivadisk_set_warnings(rivadisk_core)
 # ---------------------------------------------------------------------------
 if(WIN32)
     set(RIVADISK_PLATFORM_NAME "windows")
-    set(RIVADISK_PLATFORM_SOURCES
-        platform/windows/WindowsSystemUtils.cpp
-        platform/windows/WindowsDiskScanner.cpp
-        platform/windows/WindowsCleanupEngine.cpp
-        platform/windows/WindowsDuplicateFinder.cpp
-        platform/windows/WindowsPlatformFactory.cpp)
+    set(RIVADISK_PLATFORM_DIR "${CMAKE_CURRENT_SOURCE_DIR}/platform/windows")
+elseif(APPLE)
+    set(RIVADISK_PLATFORM_NAME "macos")
+    set(RIVADISK_PLATFORM_DIR "${CMAKE_CURRENT_SOURCE_DIR}/platform/unix/macos")
 elseif(UNIX)
-    set(RIVADISK_PLATFORM_NAME "unix")
-    set(RIVADISK_PLATFORM_SOURCES
-        platform/unix/UnixSystemUtils.cpp
-        platform/unix/UnixDiskScanner.cpp
-        platform/unix/UnixCleanupEngine.cpp
-        platform/unix/UnixDuplicateFinder.cpp
-        platform/unix/UnixPlatformFactory.cpp)
+    if(ANDROID)
+        set(RIVADISK_PLATFORM_NAME "linux (Android)")
+    else()
+        set(RIVADISK_PLATFORM_NAME "linux")
+    endif()
+    set(RIVADISK_PLATFORM_DIR "${CMAKE_CURRENT_SOURCE_DIR}/platform/unix/linux")
 else()
     message(FATAL_ERROR
-        "RivaDisk requires a supported platform backend: WIN32 (NTFS/MFT) or UNIX (POSIX syscalls).")
+        "RivaDisk requires a supported platform backend: WIN32, APPLE, or Linux/Android (UNIX).")
 endif()
 
+file(GLOB RIVADISK_PLATFORM_SOURCES CONFIGURE_DEPENDS "${RIVADISK_PLATFORM_DIR}/*.cpp")
+
 message(STATUS "RivaDisk platform backend: ${RIVADISK_PLATFORM_NAME}")
+message(STATUS "RivaDisk platform sources: ${RIVADISK_PLATFORM_DIR}")
 
 add_library(rivadisk_platform STATIC ${RIVADISK_PLATFORM_SOURCES})
 target_link_libraries(rivadisk_platform PUBLIC rivadisk_core)
 rivadisk_set_warnings(rivadisk_platform)
+
+if(UNIX)
+    # 32-bit targets (Android 4.4, i686) must see 64-bit off_t/inode fields.
+    target_compile_definitions(rivadisk_platform PRIVATE
+        _FILE_OFFSET_BITS=64
+        _LARGEFILE_SOURCE)
+endif()
 
 if(WIN32)
     target_link_libraries(rivadisk_platform PUBLIC advapi32)
@@ -96,7 +103,8 @@ target_link_libraries(rivadisk_ui PUBLIC
     rivadisk_platform
     Qt6::Core
     Qt6::Gui
-    Qt6::Widgets)
+    Qt6::Widgets
+    Qt6::Concurrent)
 rivadisk_set_warnings(rivadisk_ui)
 
 qt_add_executable(rivadisk WIN32 MACOSX_BUNDLE ui/main.cpp)
@@ -125,7 +133,28 @@ if(BUILD_TESTING)
     add_test(NAME ui_smoke COMMAND rivadisk --smoke-test)
     set_tests_properties(ui_smoke PROPERTIES
         ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+
+    add_executable(rivadisk_ui_scan_tests tests/ui_scan_test.cpp)
+    target_link_libraries(rivadisk_ui_scan_tests PRIVATE rivadisk_ui)
+    rivadisk_set_warnings(rivadisk_ui_scan_tests)
+    add_test(NAME ui_scan COMMAND rivadisk_ui_scan_tests)
+    set_tests_properties(ui_scan PROPERTIES
+        ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+
+    if(UNIX AND NOT APPLE AND NOT ANDROID)
+        add_executable(rivadisk_linux_scanner_tests tests/linux_scanner_test.cpp)
+        target_link_libraries(rivadisk_linux_scanner_tests PRIVATE rivadisk_platform)
+        rivadisk_set_warnings(rivadisk_linux_scanner_tests)
+        add_test(NAME linux_scanner COMMAND rivadisk_linux_scanner_tests)
+    endif()
 endif()
+
+# ---------------------------------------------------------------------------
+# Developer tools
+# ---------------------------------------------------------------------------
+add_executable(rivadisk_scan_bench tools/scan_bench.cpp)
+target_link_libraries(rivadisk_scan_bench PRIVATE rivadisk_platform)
+rivadisk_set_warnings(rivadisk_scan_bench)
 
 # ---------------------------------------------------------------------------
 # Install

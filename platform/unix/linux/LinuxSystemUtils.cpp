@@ -1,12 +1,13 @@
 // RivaDisk - GPLv3 - see LICENSE
 
-#include "platform/unix/UnixSystemUtils.hpp"
+#include "platform/unix/linux/LinuxSystemUtils.hpp"
 
 #include <sys/statvfs.h>
 #include <sys/utsname.h>
 #include <unistd.h>
 
 #include <cstdlib>
+#include <filesystem>
 #include <fstream>
 #include <optional>
 #include <sstream>
@@ -14,7 +15,7 @@
 #include <unordered_map>
 #include <vector>
 
-namespace rivadisk::unix {
+namespace rivadisk::linux {
 namespace {
 
 std::optional<std::string> envValue(const char* name) {
@@ -54,6 +55,40 @@ bool isPseudoFileSystem(const std::string& type) {
     return false;
 }
 
+/// Appends a volume once, skipping duplicates and unreadable mounts.
+void appendVolume(std::vector<VolumeInfo>& volumes, const std::string& device,
+                  const std::string& mountPoint, const std::string& type, bool removable) {
+    for (const VolumeInfo& existing : volumes) {
+        if (existing.mountPoint == std::filesystem::path(mountPoint)) {
+            return;
+        }
+    }
+    struct statvfs stats {};
+    if (::statvfs(mountPoint.c_str(), &stats) != 0) {
+        return;
+    }
+    const std::uint64_t fragment = stats.f_frsize != 0 ? stats.f_frsize : stats.f_bsize;
+
+    VolumeInfo volume;
+    volume.device = device;
+    volume.mountPoint = std::filesystem::path(mountPoint);
+    volume.fileSystem = type;
+    volume.label = volume.mountPoint.filename().string();
+    if (volume.label.empty()) {
+        volume.label = "/";
+    }
+    volume.id = device + ":" + mountPoint;
+    volume.removable = removable;
+    volume.totalBytes = static_cast<ByteCount>(stats.f_blocks) * fragment;
+    volume.freeBytes = static_cast<ByteCount>(stats.f_bfree) * fragment;
+    volume.availableBytes = static_cast<ByteCount>(stats.f_bavail) * fragment;
+    volume.ready = volume.totalBytes > 0;
+    volume.isRootVolume = mountPoint == "/";
+    if (volume.ready) {
+        volumes.push_back(std::move(volume));
+    }
+}
+
 std::string unameField(int field) {
     struct utsname info {};
     if (::uname(&info) != 0) {
@@ -71,30 +106,38 @@ std::string unameField(int field) {
 
 }  // namespace
 
-std::string_view UnixSystemUtils::backendName() const noexcept {
-    return "unix/posix";
+std::string_view LinuxSystemUtils::backendName() const noexcept {
+#ifdef __ANDROID__
+    return "android/openat+getdents64+statx(fstatat-fallback)";
+#else
+    return "linux/openat+getdents64+statx(fstatat-fallback)";
+#endif
 }
 
-SystemCapabilities UnixSystemUtils::capabilities() const {
+SystemCapabilities LinuxSystemUtils::capabilities() const {
     SystemCapabilities caps;
+#ifdef __ANDROID__
+    caps.osName = "Android";
+#else
     caps.osName = unameField(0);
+#endif
     caps.osVersion = unameField(1);
     caps.architecture = unameField(2);
     caps.posixSyscalls = true;
     caps.privilegeElevation = true;
-    // Everything else needs its own milestone: M2 scanning, M3 cleanup,
-    // M4 duplicates, M5 uninstaller/startup/privacy.
+    // Everything else needs its own milestone: M3 cleanup, M4 duplicates,
+    // M5 uninstaller/startup/privacy.
     return caps;
 }
 
-std::vector<VolumeInfo> UnixSystemUtils::volumes() const {
+std::vector<VolumeInfo> LinuxSystemUtils::volumes() const {
     std::vector<VolumeInfo> result;
 
     std::ifstream mounts("/proc/self/mounts");
     if (!mounts) {
-        return result;
+        mounts.clear();
+        mounts.open("/proc/mounts");
     }
-
     std::string line;
     while (std::getline(mounts, line)) {
         std::istringstream fields(line);
@@ -108,57 +151,65 @@ std::vector<VolumeInfo> UnixSystemUtils::volumes() const {
         if (isPseudoFileSystem(type)) {
             continue;
         }
-
-        VolumeInfo volume;
-        volume.device = decodeMountField(device);
-        volume.mountPoint = decodeMountField(mountPoint);
-        volume.fileSystem = type;
-        volume.label = volume.mountPoint.filename().string();
-        if (volume.label.empty()) {
-            volume.label = "/";
-        }
-        volume.id = volume.device + ":" + volume.mountPoint.string();
-        volume.removable = volume.mountPoint.string().rfind("/media/", 0) == 0 ||
-                           volume.mountPoint.string().rfind("/run/media/", 0) == 0;
-
-        struct statvfs stats {};
-        if (::statvfs(volume.mountPoint.c_str(), &stats) != 0) {
-            continue;
-        }
-        const std::uint64_t fragment = stats.f_frsize != 0 ? stats.f_frsize : stats.f_bsize;
-        volume.totalBytes = static_cast<ByteCount>(stats.f_blocks) * fragment;
-        volume.freeBytes = static_cast<ByteCount>(stats.f_bfree) * fragment;
-        volume.availableBytes = static_cast<ByteCount>(stats.f_bavail) * fragment;
-        volume.ready = volume.totalBytes > 0;
-        volume.isRootVolume = volume.mountPoint == "/";
-
-        if (volume.ready) {
-            result.push_back(std::move(volume));
-        }
+        const std::string decodedMount = decodeMountField(mountPoint);
+        const bool removable = decodedMount.rfind("/media/", 0) == 0 ||
+                               decodedMount.rfind("/run/media/", 0) == 0 ||
+                               decodedMount.rfind("/storage/", 0) == 0;
+        appendVolume(result, decodeMountField(device), decodedMount, type, removable);
     }
 
+#ifdef __ANDROID__
+    // Scoped storage presents shared storage through a FUSE mount that is not
+    // always listed in /proc/self/mounts; probe the stable aliases directly.
+    std::error_code error;
+    if (std::filesystem::is_directory("/storage/emulated/0", error)) {
+        appendVolume(result, "/storage/emulated/0", "/storage/emulated/0", "fuse", true);
+    } else if (std::filesystem::is_directory("/sdcard", error)) {
+        appendVolume(result, "/sdcard", "/sdcard", "fuse", true);
+    }
+#endif
+
+    if (result.empty()) {
+        // Containers/hardened Android may hide the mount table entirely.
+        appendVolume(result, "/dev/root", "/", "unknown", false);
+    }
     return result;
 }
 
-std::filesystem::path UnixSystemUtils::homeDirectory() const {
+std::filesystem::path LinuxSystemUtils::homeDirectory() const {
+#ifdef __ANDROID__
+    // Shared storage is the useful analysis scope on Android; the app's private
+    // HOME is usually /data/user/0/<package>, which is not user-visible.
+    std::error_code error;
+    const std::filesystem::path storage("/storage/emulated/0");
+    if (std::filesystem::is_directory(storage, error)) {
+        return storage;
+    }
+#endif
     if (const auto home = envValue("HOME")) {
         return std::filesystem::path(*home);
     }
     return {};
 }
 
-std::filesystem::path UnixSystemUtils::tempDirectory() const {
+std::filesystem::path LinuxSystemUtils::tempDirectory() const {
     if (const auto tmp = envValue("TMPDIR")) {
         return std::filesystem::path(*tmp);
     }
+#ifdef __ANDROID__
+    std::error_code error;
+    if (std::filesystem::is_directory("/data/local/tmp", error)) {
+        return std::filesystem::path("/data/local/tmp");
+    }
+#endif
     return std::filesystem::path("/tmp");
 }
 
-bool UnixSystemUtils::isElevated() const noexcept {
+bool LinuxSystemUtils::isElevated() const noexcept {
     return ::geteuid() == 0;
 }
 
-std::filesystem::path UnixSystemUtils::resolvePathTemplate(std::string_view tmpl) const {
+std::filesystem::path LinuxSystemUtils::resolvePathTemplate(std::string_view tmpl) const {
     const std::filesystem::path home = homeDirectory();
 
     std::unordered_map<std::string, std::filesystem::path> variables;
@@ -175,6 +226,10 @@ std::filesystem::path UnixSystemUtils::resolvePathTemplate(std::string_view tmpl
                       dataHome ? std::filesystem::path(*dataHome) : home / ".local" / "share");
     variables.emplace("user_state",
                       stateHome ? std::filesystem::path(*stateHome) : home / ".local" / "state");
+#ifdef __ANDROID__
+    variables.emplace("android_storage", home);
+    variables.emplace("sdcard", home);
+#endif
 
     std::string expanded;
     expanded.reserve(tmpl.size() + 16);
@@ -199,4 +254,4 @@ std::filesystem::path UnixSystemUtils::resolvePathTemplate(std::string_view tmpl
     return std::filesystem::path(expanded);
 }
 
-}  // namespace rivadisk::unix
+}  // namespace rivadisk::linux

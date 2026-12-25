@@ -3,8 +3,12 @@
 // wiring, host inspection, template expansion and the documented M1 stub
 // behaviour. Runs on whichever backend the build selected.
 
+#include <chrono>
+#include <filesystem>
+#include <fstream>
 #include <iostream>
 #include <string>
+#include <system_error>
 
 #include "core/IPlatformFactory.hpp"
 
@@ -61,13 +65,30 @@ int main() {
         CHECK(!scanner->backendName().empty());
         CHECK(!scanner->isScanning());
 
+        const auto fixture = std::filesystem::temp_directory_path() /
+                             ("rivadisk-platform-" +
+                              std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+        std::error_code error;
+        std::filesystem::create_directories(fixture, error);
+        CHECK(!error);
+        {
+            std::ofstream sample(fixture / "sample.bin", std::ios::binary);
+            const std::string payload(4096, 'r');
+            sample.write(payload.data(), static_cast<std::streamsize>(payload.size()));
+        }
+
         ScanOptions options;
-        options.root = utils->tempDirectory();
-        ScanResult result = scanner->scan(options);
-        CHECK(!result.ok);
-        CHECK(result.error.code == "E_NOT_IMPLEMENTED");
+        options.root = fixture;
+        const ScanResult result = scanner->scan(options);
+        CHECK(result.ok);
         CHECK(!result.cancelled);
+        CHECK(result.error.empty());
+        CHECK(result.tree.fileCount == 1);
+        CHECK(result.tree.size == 4096);
+        CHECK(result.coverage.omitted() == 0);
         CHECK(!scanner->isScanning());
+        std::filesystem::remove_all(fixture, error);
+
         // Cancelling an idle scanner must be harmless.
         scanner->requestCancel();
     }

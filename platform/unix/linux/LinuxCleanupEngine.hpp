@@ -11,9 +11,9 @@
 
 #include "core/ICleanupEngine.hpp"
 
-namespace rivadisk::unix {
+namespace rivadisk::linux {
 
-class UnixCleanupEngine final : public ICleanupEngine {
+class LinuxCleanupEngine final : public ICleanupEngine {
 public:
     [[nodiscard]] std::string_view backendName() const noexcept override;
 
@@ -29,4 +29,4 @@ private:
     std::atomic_bool m_cancelled{false};
 };
 
-}  // namespace rivadisk::unix
+}  // namespace rivadisk::linux

@@ -7,15 +7,15 @@
 #include <string_view>
 
 #include "core/IPlatformFactory.hpp"
-#include "platform/unix/UnixCleanupEngine.hpp"
-#include "platform/unix/UnixDiskScanner.hpp"
-#include "platform/unix/UnixDuplicateFinder.hpp"
-#include "platform/unix/UnixSystemUtils.hpp"
+#include "platform/unix/linux/LinuxCleanupEngine.hpp"
+#include "platform/unix/linux/LinuxDiskScanner.hpp"
+#include "platform/unix/linux/LinuxDuplicateFinder.hpp"
+#include "platform/unix/linux/LinuxSystemUtils.hpp"
 
 namespace rivadisk {
 namespace {
 
-class UnixPlatformFactory final : public IPlatformFactory {
+class LinuxPlatformFactory final : public IPlatformFactory {
 public:
     [[nodiscard]] std::string_view backendId() const noexcept override { return "unix"; }
 
@@ -24,26 +24,26 @@ public:
     }
 
     [[nodiscard]] std::unique_ptr<IDiskScanner> createDiskScanner() const override {
-        return std::make_unique<unix::UnixDiskScanner>();
+        return std::make_unique<linux::LinuxDiskScanner>();
     }
 
     [[nodiscard]] std::unique_ptr<ICleanupEngine> createCleanupEngine() const override {
-        return std::make_unique<unix::UnixCleanupEngine>();
+        return std::make_unique<linux::LinuxCleanupEngine>();
     }
 
     [[nodiscard]] std::unique_ptr<IDuplicateFinder> createDuplicateFinder() const override {
-        return std::make_unique<unix::UnixDuplicateFinder>();
+        return std::make_unique<linux::LinuxDuplicateFinder>();
     }
 
     [[nodiscard]] std::unique_ptr<ISystemUtils> createSystemUtils() const override {
-        return std::make_unique<unix::UnixSystemUtils>();
+        return std::make_unique<linux::LinuxSystemUtils>();
     }
 };
 
 }  // namespace
 
 std::unique_ptr<IPlatformFactory> createPlatformFactory() {
-    return std::make_unique<UnixPlatformFactory>();
+    return std::make_unique<LinuxPlatformFactory>();
 }
 
 }  // namespace rivadisk

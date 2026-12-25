@@ -1,8 +1,8 @@
 # RivaDisk cleanup rules
 
-This directory holds declarative TOML rules for Deep Cleanup. **Milestone 1 does
-not load them yet**; the layout and schema are frozen now so M3 can implement the
-loader against real files.
+This directory holds declarative TOML rules for Deep Cleanup. **The M2 scanner
+does not load them yet**; the layout and schema are frozen so the M3 loader can
+be implemented against real files.
 
 ## Layout
 
@@ -11,7 +11,7 @@ rules/
 └── <platform>/<category>/<rule-id>.toml
 ```
 
-* `platform` — `linux`, `windows` (macOS later).
+* `platform` — `linux` (also Android), `windows`, `macos`.
 * `category` — `system`, `browser`, `application`, `development`, `ai`,
   `container`, `project-artifacts`.
 

@@ -179,9 +179,9 @@ with the coverage notice below the chart.
 * Rule data stays declarative TOML so adding a cache target needs no rebuild.
 * Same GPL-3.0-or-later license, with credit to MangoDisk.
 
-**Non-goals for M1**
+**Non-goals for M2**
 
-* No real filesystem scanning, deleting, hashing or TOML parsing.
+* No deleting, duplicate hashing or TOML rule parsing (M3/M4).
 * No tray/floating monitor, no AI explanations, no localization yet.
 
 ### 2.2 Layer diagram
@@ -196,25 +196,26 @@ with the coverage notice below the chart.
 │ SystemTypes · IDiskScanner · ICleanupEngine · IDuplicateFinder ·          │
 │ ISystemUtils · IPlatformFactory                                          │
 └─────────────────▲────────────────────────────────────▲────────────────────┘
-        ┌─────────┴──────────┐              ┌──────────┴──────────┐
-        │ platform/unix/     │              │ platform/windows/   │
-        │ getdents64 + statx │              │ FSCTL_ENUM_USN_DATA │
-        │ statvfs, /proc     │              │ Win32 volumes, ACLs │
-        └────────────────────┘              └─────────────────────┘
+   ┌───────────────────────┐  ┌───────────────────────┐  ┌───────────────────────┐
+   │ platform/unix/linux   │  │ platform/unix/macos   │  │ platform/windows      │
+   │ openat + getdents64   │  │ getattrlistbulk       │  │ FSCTL_ENUM_USN_DATA   │
+   │ statx → fstatat/stat64│  │ getfsstat, firmlinks  │  │ FindFirstFileExW      │
+   └───────────────────────┘  └───────────────────────┘  └───────────────────────┘
 ```
 
 `core/` includes no Qt and no `<windows.h>`/`<sys/*>` header. `ui/` includes no
 platform header; it receives `std::unique_ptr<IPlatformFactory>` from
 `rivadisk::createPlatformFactory()`, which is defined exactly once by the
 platform library chosen in `CMakeLists.txt` (`WIN32` → `platform/windows/`,
-`UNIX` → `platform/unix/`).
+`APPLE` → `platform/unix/macos/`, `UNIX` → `platform/unix/linux/`, which also
+covers Android).
 
 ### 2.3 Feature mapping
 
 | MangoDisk feature | RivaDisk milestone | Core contract | Platform hook |
 | --- | --- | --- | --- |
-| Space analysis (treemap/sunburst) | M2 | `IDiskScanner`, `ScanResult`, `FileNode` | Linux `getdents64`/`statx`; Windows MFT |
-| Coverage / omissions | M2 | `ScanCoverage` | per-`errno`/`GetLastError` mapping |
+| Space analysis (treemap/sunburst) | M2 ✅ | `IDiskScanner`, `ScanResult`, `FileNode` | Linux `getdents64`/`statx`; Windows MFT/USN; macOS `getattrlistbulk` |
+| Coverage / omissions | M2 ✅ | `ScanCoverage` | per-`errno`/`GetLastError` mapping |
 | Large files | M2 (view over scan) | `FileNode` + UI projection | — |
 | Deep cleanup + TOML rules | M3 | `ICleanupEngine`, `CleanupRule` | template roots per OS |
 | Duplicate finder | M4 | `IDuplicateFinder` | statx inode / `FILE_ID_INFO` |
@@ -296,7 +297,7 @@ Safety invariants are enforced in the engine, not the UI:
 4. Smart selection keeps the oldest copy outside temporary directories and marks
    the rest as reclaimable.
 
-### 2.8 UI composition (M1)
+### 2.8 UI composition (M2)
 
 ```text
 QMainWindow
@@ -313,39 +314,113 @@ QMainWindow
 └── QStatusBar              backend id · privilege level · GPLv3
 ```
 
-`AnalysisPage` is the only page wired to a backend in M1. It lists real volumes
-from `ISystemUtils::volumes()` (from `/proc/self/mounts` + `statvfs`) and calls
-`IDiskScanner::scan()`; the stub answers `E_NOT_IMPLEMENTED`, which is rendered
-verbatim in the message bar. That proves the full UI → core → platform path
-without faking scan data.
+`AnalysisPage` is the only page wired to a backend in M2. It lists real volumes
+from `ISystemUtils::volumes()` and runs `IDiskScanner::scan()` on a
+`QtConcurrent` worker. Progress is published through a `ScanBridge` object that
+lives in the GUI thread: the worker posts copies of `ScanProgress` with
+`QMetaObject::invokeMethod(..., Qt::QueuedConnection)`, so no scan data is read
+from two threads. The page refreshes the live summary every 200 ms, keeps the
+window responsive, supports Cancel, shows partial results after cancellation,
+and joins the worker in its destructor before `MainWindow` releases the scanner.
 
 Theming is a single Qt style sheet (`ui/Theme.cpp`) with the neutral dark
 palette and card-style panels MangoDisk uses; no external assets are required.
 
-### 2.9 Platform backend status (M1)
+### 2.9 Scan engines (M2)
 
-| Capability | `platform/unix` | `platform/windows` |
-| --- | --- | --- |
-| Volume enumeration | implemented (`/proc/self/mounts`, `statvfs`) | implemented (`GetLogicalDriveStringsW`) |
-| Home/temp, template expansion | implemented (`HOME`, `TMPDIR`, XDG) | implemented (`USERPROFILE`, `GetTempPathW`) |
-| Elevation state | implemented (`geteuid`) | implemented (`TokenElevation`) |
-| Capability flags | implemented (`uname`) | implemented (registry build) |
-| Disk scanning | `E_NOT_IMPLEMENTED` (M2) | `E_NOT_IMPLEMENTED` (M2) |
-| Cleanup engine | empty rule set, `E_NOT_IMPLEMENTED` (M3) | same |
-| Duplicate finder | `E_NOT_IMPLEMENTED` (M4) | same |
+All three scanners implement the same contract: a value-semantics `FileNode`
+tree aggregated with the non-zero-winding sizes used by the treemap, allocated
+bytes from block counts (POSIX) or allocation sizes (Windows), hardlink-aware
+accounting, symlink/reparse omission, and cooperative cancellation.
 
-### 2.10 Milestones
+**Linux and Android (`platform/unix/linux/`)**
+
+* `openat(2)` via raw `syscall(SYS_openat)` + `getdents64(2)` into a 64 KiB
+  per-worker buffer; a shared work queue feeds N workers (hardware concurrency,
+  capped at 32, override with `ScanOptions::workerThreads`).
+* Metadata uses raw `statx(2)` through a 256-byte kernel-ABI mirror, so Android
+  NDKs that never exposed the libc wrapper still work. `ENOSYS`, `EINVAL` or
+  `EPERM` (Android 3.4–4.10 kernels, seccomp, odd FUSE mounts) permanently
+  switches the scan to `fstatat(2)`; `RIVADISK_DISABLE_STATX=1` forces that path
+  for tests.
+* 32-bit Android (KitKat, API 19) has no 64-bit `off_t` in `struct stat`; the
+  fallback uses `fstatat64`/`struct stat64` (and `fstat64` for directory mtimes).
+  Desktop 32-bit builds get `_FILE_OFFSET_BITS=64`.
+* Device IDs are canonicalised with the Linux `dev_t` encoding, so a scan that
+  switches from statx to fstatat halfway still compares mount boundaries
+  correctly. Hardlinks are charged once per `(device, inode)`.
+* `stayOnOneFileSystem` compares canonical device IDs; symlinks, other special
+  files and depth-limited entries are counted in `ScanCoverage`. Multiply-linked
+  inodes are charged once at the lexicographically first path in a post-walk
+  pass, so the charged node does not depend on worker scheduling.
+
+**Windows (`platform/windows/`)**
+
+* Fast path only for an elevated process scanning an NTFS volume root:
+  `FSCTL_QUERY_USN_JOURNAL` then paginated `FSCTL_ENUM_USN_DATA`. USN v2 records
+  are parsed with explicit little-endian reads; sequence numbers are masked to
+  the 48-bit file reference so parent/child links join reliably.
+* Sizes come from parallel `OpenFileById(...FILE_READ_ATTRIBUTES)` +
+  `GetFileInformationByHandleEx(FileStandardInfo)` calls, one per unique inode;
+  extra hardlinks keep their node but report zero bytes.
+* Before returning, up to eight reconstructed paths are validated with
+  `GetFileAttributesExW`. Any mismatch, missing privilege, non-NTFS volume or
+  unsupported journal falls back to the walker instead of trusting the graph.
+* Fallback: parallel `FindFirstFileExW` with `FindExInfoBasic` +
+  `FIND_FIRST_EX_LARGE_FETCH`, retried with `FindExInfoStandard` and finally
+  `FindFirstFileW` when older NT/Wine returns `ERROR_INVALID_PARAMETER`.
+  Reparse points are never traversed. The walker does not deduplicate hardlinks
+  (it would need a per-file handle); the UI reports it as a coverage limitation.
+* Target baseline is `_WIN32_WINNT=0x0601` (Windows 7). No Windows 10-only API is
+  imported; newer UI features must be resolved with `GetProcAddress`.
+
+**macOS (`platform/unix/macos/`)**
+
+* `getattrlistbulk(2)` enumerates names, object types, device IDs, file IDs,
+  timestamps and `ATTR_FILE_ALLOCSIZE`/`DATALENGTH` in 64 KiB batches, parsed
+  with bounds-checked length-prefixed attributes and a variable-length
+  `attrreference_t` name decoder. Workers share the same queue/progress design.
+* `/usr/share/firmlinks` is loaded at scan start. APFS firmlinks legitimately
+  cross the system/data-volume device boundary; all other device changes are
+  omissions. APFS dataless (iCloud placeholder) files keep their logical length
+  with zero allocated blocks and are never opened, so a scan does not trigger
+  materialisation.
+* `MacOSSystemUtils` enumerates volumes with `getfsstat(2)` and resolves
+  `~/Library/Caches`, `~/Library/Application Support`, etc. The macOS directory
+  is compiled only on `APPLE`; the scanner is additionally wrapped in
+  `#if defined(__APPLE__)` so an accidental glob on Linux produces an empty TU.
+
+### 2.10 Platform backend status (M2)
+
+| Capability | `platform/unix/linux` | `platform/windows` | `platform/unix/macos` |
+| --- | --- | --- | --- |
+| Volume enumeration | implemented (`/proc/self/mounts`, `statvfs`; Android storage roots) | implemented (`GetLogicalDriveStringsW`) | implemented (`getfsstat`) |
+| Home/temp, templates | implemented (`HOME`, `TMPDIR`, XDG, `${android_storage}`) | implemented (`USERPROFILE`, `GetTempPathW`) | implemented (`HOME`/`getpwuid`, `confstr`, Library dirs) |
+| Elevation | `geteuid` | `TokenElevation` | `geteuid` |
+| Disk scanning | implemented: parallel `getdents64` + `statx`, fstatat/stat64 fallback | implemented: NTFS USN fast path + `FindFirstFileExW` fallback | implemented: `getattrlistbulk` + firmlink awareness (compiled on macOS only) |
+| Cleanup engine | empty rule set, `E_NOT_IMPLEMENTED` (M3) | same | same |
+| Duplicate finder | `E_NOT_IMPLEMENTED` (M4) | same | same |
+| Startup/uninstall/privacy | M5 | M5 | M5 |
+
+Verification in this repository's Linux CI environment: Linux scan engine is
+covered by 5 CTest suites (real filesystem, hardlinks, symlinks, permissions,
+cancellation, statx/fstatat equivalence, UI teardown); Windows sources are
+cross-checked with `x86_64-w64-mingw32-g++ -fsyntax-only`; macOS sources cannot
+be compiled without an Apple SDK and remain CI-gated by the `APPLE` branch.
+
+### 2.11 Milestones
 
 | Milestone | Scope |
 | --- | --- |
-| **M1 (this)** | Architecture, CMake targets, core contracts, both platform stubs, Qt6 shell, verified build. |
-| M2 | Linux `getdents64`/`statx` parallel scanner + Windows MFT reader, treemap/sunburst rendering, coverage badges, export. |
+| M1 ✅ | Architecture, CMake targets, core contracts, platform stubs, Qt6 shell, verified build. |
+| **M2 (this) ✅** | Parallel Linux/Android scanner, Windows NTFS/USN fast path + walker, macOS `getattrlistbulk`, background UI with live progress/cancel, coverage UI, verifiable tests. |
+| M2.1 | Treemap zoom/breadcrumb polish and JSON/Markdown export (deferred from M2). |
 | M3 | TOML rule loader + validator, applicability/matcher engine, dry-run planner, native deleter, result history. |
 | M4 | Duplicate finder with hash cache and smart selection. |
 | M5 | Uninstaller, startup manager, privacy cleaner, elevated helper process. |
 | M6 | History/compare, localization, packaging (AppImage/DEB, MSI), CLI. |
 
-### 2.11 Build and layout
+### 2.12 Build and layout
 
 ```text
 RivaDisk/
@@ -369,14 +444,21 @@ RivaDisk/
 │   ├── SystemTypes.hpp
 │   └── Types.hpp
 ├── platform/
-│   ├── unix/                   Unix* classes + factory
-│   └── windows/                Windows* classes + factory
-├── ui/                         Qt6 Widgets shell
+│   ├── unix/
+│   │   ├── linux/               Linux + Android: Linux* classes + factory
+│   │   └── macos/               macOS: MacOS* classes + factory (APPLE only)
+│   └── windows/                 Windows 7+: Windows* classes + factory
+├── ui/                          Qt6 Widgets shell (MainWindow, AnalysisPage…)
 ├── rules/
 │   ├── README.md
 │   └── linux/system/user-temp.toml
+├── tools/
+│   └── scan_bench.cpp           headless scanner benchmark
 └── tests/
-    └── core_file_node_test.cpp
+    ├── core_file_node_test.cpp
+    ├── platform_integration_test.cpp
+    ├── linux_scanner_test.cpp
+    └── ui_scan_test.cpp
 ```
 
 Target graph:
@@ -395,20 +477,22 @@ CMake picks the platform directory once:
 
 ```cmake
 if(WIN32)
-  set(RIVADISK_PLATFORM_SOURCES platform/windows/...)
+  set(RIVADISK_PLATFORM_DIR platform/windows)       # Windows 7+
+elseif(APPLE)
+  set(RIVADISK_PLATFORM_DIR platform/unix/macos)    # Darwin
 elseif(UNIX)
-  set(RIVADISK_PLATFORM_SOURCES platform/unix/...)
+  set(RIVADISK_PLATFORM_DIR platform/unix/linux)    # Linux + Android
 else()
-  message(FATAL_ERROR "RivaDisk requires a WIN32 or UNIX platform backend")
+  message(FATAL_ERROR "RivaDisk requires WIN32, APPLE or UNIX")
 endif()
 ```
 
-### 2.12 Licensing and provenance
+### 2.13 Licensing and provenance
 
 * RivaDisk is GPL-3.0-or-later; `LICENSE` holds the verbatim GPLv3 text.
 * MangoDisk is GPL-3.0 and is credited as the upstream inspiration in
   `README.md` and the About page.
-* M1 contains no MangoDisk source code. The rule vocabulary and JSON field names
+* RivaDisk contains no MangoDisk source code. The rule vocabulary and JSON field names
   were studied for interoperability; any TOML rule files imported later remain
   GPL-3.0 and must keep their provenance notice.
 * Third-party code planned: Qt6 (LGPLv3/GPLv3), toml++ (MIT) for M3. Both are

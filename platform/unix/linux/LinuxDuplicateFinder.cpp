@@ -1,14 +1,14 @@
 // RivaDisk - GPLv3 - see LICENSE
 
-#include "platform/unix/UnixDuplicateFinder.hpp"
+#include "platform/unix/linux/LinuxDuplicateFinder.hpp"
 
-namespace rivadisk::unix {
+namespace rivadisk::linux {
 
-std::string_view UnixDuplicateFinder::backendName() const noexcept {
+std::string_view LinuxDuplicateFinder::backendName() const noexcept {
     return "unix/duplicates";
 }
 
-DuplicateScanResult UnixDuplicateFinder::scan(const DuplicateScanOptions& /*options*/,
+DuplicateScanResult LinuxDuplicateFinder::scan(const DuplicateScanOptions& /*options*/,
                                               const ProgressCallback& progress) {
     m_cancelled.store(false, std::memory_order_relaxed);
 
@@ -26,8 +26,8 @@ DuplicateScanResult UnixDuplicateFinder::scan(const DuplicateScanOptions& /*opti
     return result;
 }
 
-void UnixDuplicateFinder::requestCancel() {
+void LinuxDuplicateFinder::requestCancel() {
     m_cancelled.store(true, std::memory_order_relaxed);
 }
 
-}  // namespace rivadisk::unix
+}  // namespace rivadisk::linux

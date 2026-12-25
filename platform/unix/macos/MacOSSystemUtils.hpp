@@ -1,0 +1,27 @@
+// RivaDisk - GPLv3 - see LICENSE
+// macOS host inspection: getfsstat(2) volume enumeration, Darwin user paths.
+
+#pragma once
+
+#include <string_view>
+
+#include "core/ISystemUtils.hpp"
+
+namespace rivadisk::macos {
+
+class MacOSSystemUtils final : public ISystemUtils {
+public:
+    [[nodiscard]] std::string_view backendName() const noexcept override;
+
+    [[nodiscard]] SystemCapabilities capabilities() const override;
+    [[nodiscard]] std::vector<VolumeInfo> volumes() const override;
+
+    [[nodiscard]] std::filesystem::path homeDirectory() const override;
+    [[nodiscard]] std::filesystem::path tempDirectory() const override;
+
+    [[nodiscard]] bool isElevated() const noexcept override;
+
+    [[nodiscard]] std::filesystem::path resolvePathTemplate(std::string_view tmpl) const override;
+};
+
+}  // namespace rivadisk::macos

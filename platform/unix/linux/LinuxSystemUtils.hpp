@@ -1,6 +1,6 @@
 // RivaDisk - GPLv3 - see LICENSE
-// POSIX host inspection. Volume enumeration uses /proc/self/mounts + statvfs;
-// the native scanner will use getdents64/statx (Linux) or FTS (BSD/macOS).
+// Linux/Android host inspection. Volume enumeration uses /proc/self/mounts plus
+// statvfs, with Android shared-storage aliases probed directly.
 
 #pragma once
 
@@ -8,9 +8,9 @@
 
 #include "core/ISystemUtils.hpp"
 
-namespace rivadisk::unix {
+namespace rivadisk::linux {
 
-class UnixSystemUtils final : public ISystemUtils {
+class LinuxSystemUtils final : public ISystemUtils {
 public:
     [[nodiscard]] std::string_view backendName() const noexcept override;
 
@@ -25,4 +25,4 @@ public:
     [[nodiscard]] std::filesystem::path resolvePathTemplate(std::string_view tmpl) const override;
 };
 
-}  // namespace rivadisk::unix
+}  // namespace rivadisk::linux

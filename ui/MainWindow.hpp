@@ -23,6 +23,7 @@ class MainWindow final : public QMainWindow {
 
 public:
     explicit MainWindow(std::unique_ptr<IPlatformFactory> factory, QWidget* parent = nullptr);
+    ~MainWindow() override;
 
 private:
     void buildPages();
