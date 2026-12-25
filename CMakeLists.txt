@@ -12,7 +12,10 @@ set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
-set(CMAKE_AUTOMOC ON)
+option(RIVADISK_BUILD_WIN32 "Build the native Win32 frontend without Qt" OFF)
+if(NOT RIVADISK_BUILD_WIN32)
+    set(CMAKE_AUTOMOC ON)
+endif()
 
 if(NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYPES)
     set(CMAKE_BUILD_TYPE RelWithDebInfo CACHE STRING "Build type" FORCE)
@@ -20,7 +23,12 @@ endif()
 
 include(GNUInstallDirs)
 
-find_package(Qt6 6.4 REQUIRED COMPONENTS Core Gui Widgets Concurrent Network)
+if(RIVADISK_BUILD_WIN32 AND NOT WIN32)
+    message(FATAL_ERROR "RIVADISK_BUILD_WIN32 requires a Windows target/toolchain.")
+endif()
+if(NOT RIVADISK_BUILD_WIN32)
+    find_package(Qt6 6.4 REQUIRED COMPONENTS Core Gui Widgets Concurrent Network)
+endif()
 
 function(rivadisk_set_warnings target)
     if(MSVC)
@@ -102,12 +110,58 @@ if(UNIX)
 endif()
 
 if(WIN32)
-    target_link_libraries(rivadisk_platform PUBLIC advapi32 shell32)
+    target_compile_definitions(rivadisk_core PUBLIC
+        _WIN32_WINNT=0x0601
+        UNICODE
+        _UNICODE)
+    target_compile_definitions(rivadisk_platform PUBLIC
+        _WIN32_WINNT=0x0601
+        UNICODE
+        _UNICODE)
+    target_link_libraries(rivadisk_platform PUBLIC
+        advapi32
+        shell32
+        ole32
+        shlwapi
+        comctl32
+        user32
+        gdi32)
+endif()
+
+# ---------------------------------------------------------------------------
+# win32/ — pure Win32 frontend (no Qt). It sees core/platform interfaces only.
+# ---------------------------------------------------------------------------
+if(RIVADISK_BUILD_WIN32)
+    add_executable(rivadisk-win32 WIN32
+        win32/main.cpp
+        win32/Win32App.cpp
+        win32/Win32Treemap.cpp
+        win32/rivadisk.rc)
+    target_link_libraries(rivadisk-win32 PRIVATE
+        rivadisk_core
+        rivadisk_platform
+        user32
+        gdi32
+        comctl32
+        shell32
+        ole32
+        shlwapi
+        advapi32)
+    target_compile_definitions(rivadisk-win32 PRIVATE
+        _WIN32_WINNT=0x0601
+        UNICODE
+        _UNICODE)
+    rivadisk_set_warnings(rivadisk-win32)
+    if(MINGW)
+        target_link_options(rivadisk-win32 PRIVATE -static)
+    endif()
+    set_target_properties(rivadisk-win32 PROPERTIES OUTPUT_NAME "rivadisk-win32")
 endif()
 
 # ---------------------------------------------------------------------------
 # ui/ — Qt6 Widgets shell. Sees interfaces only, never a platform header.
 # ---------------------------------------------------------------------------
+if(NOT RIVADISK_BUILD_WIN32)
 add_library(rivadisk_ui STATIC
     ui/Theme.cpp
     ui/Sidebar.cpp
@@ -145,6 +199,7 @@ rivadisk_set_warnings(rivadisk)
 if(APPLE)
     set_target_properties(rivadisk PROPERTIES MACOSX_BUNDLE_BUNDLE_NAME "RivaDisk")
 endif()
+endif()  # NOT RIVADISK_BUILD_WIN32
 
 # ---------------------------------------------------------------------------
 # Tests
@@ -181,11 +236,13 @@ if(BUILD_TESTING)
     rivadisk_set_warnings(rivadisk_history_log_tests)
     add_test(NAME history_log COMMAND rivadisk_history_log_tests)
 
-    add_executable(rivadisk_ai_explainer_tests tests/ai_explainer_test.cpp)
-    target_link_libraries(rivadisk_ai_explainer_tests PRIVATE rivadisk_ui)
-    rivadisk_set_warnings(rivadisk_ai_explainer_tests)
-    add_test(NAME ai_explainer COMMAND rivadisk_ai_explainer_tests)
-    set_tests_properties(ai_explainer PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+    if(NOT RIVADISK_BUILD_WIN32)
+        add_executable(rivadisk_ai_explainer_tests tests/ai_explainer_test.cpp)
+        target_link_libraries(rivadisk_ai_explainer_tests PRIVATE rivadisk_ui)
+        rivadisk_set_warnings(rivadisk_ai_explainer_tests)
+        add_test(NAME ai_explainer COMMAND rivadisk_ai_explainer_tests)
+        set_tests_properties(ai_explainer PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+    endif()
 
     add_executable(rivadisk_duplicate_finder_tests tests/duplicate_finder_test.cpp)
     target_link_libraries(rivadisk_duplicate_finder_tests PRIVATE rivadisk_core)
@@ -207,21 +264,24 @@ if(BUILD_TESTING)
     rivadisk_set_warnings(rivadisk_cleanup_engine_tests)
     add_test(NAME cleanup_engine COMMAND rivadisk_cleanup_engine_tests)
 
-    add_executable(rivadisk_linux_services_tests tests/linux_services_test.cpp)
-    target_link_libraries(rivadisk_linux_services_tests PRIVATE rivadisk_platform)
-    rivadisk_set_warnings(rivadisk_linux_services_tests)
-    add_test(NAME linux_services COMMAND rivadisk_linux_services_tests)
+    if(UNIX AND NOT APPLE AND NOT ANDROID)
+        add_executable(rivadisk_linux_services_tests tests/linux_services_test.cpp)
+        target_link_libraries(rivadisk_linux_services_tests PRIVATE rivadisk_platform)
+        rivadisk_set_warnings(rivadisk_linux_services_tests)
+        add_test(NAME linux_services COMMAND rivadisk_linux_services_tests)
 
-    add_executable(rivadisk_privacy_cleaner_tests tests/privacy_cleaner_test.cpp)
-    target_link_libraries(rivadisk_privacy_cleaner_tests PRIVATE rivadisk_platform)
-    rivadisk_set_warnings(rivadisk_privacy_cleaner_tests)
-    add_test(NAME privacy_cleaner COMMAND rivadisk_privacy_cleaner_tests)
+        add_executable(rivadisk_privacy_cleaner_tests tests/privacy_cleaner_test.cpp)
+        target_link_libraries(rivadisk_privacy_cleaner_tests PRIVATE rivadisk_platform)
+        rivadisk_set_warnings(rivadisk_privacy_cleaner_tests)
+        add_test(NAME privacy_cleaner COMMAND rivadisk_privacy_cleaner_tests)
+    endif()
 
     add_executable(rivadisk_platform_tests tests/platform_integration_test.cpp)
     target_link_libraries(rivadisk_platform_tests PRIVATE rivadisk_platform)
     rivadisk_set_warnings(rivadisk_platform_tests)
     add_test(NAME platform_backend COMMAND rivadisk_platform_tests)
 
+    if(NOT RIVADISK_BUILD_WIN32)
     add_test(NAME ui_smoke COMMAND rivadisk --smoke-test)
     set_tests_properties(ui_smoke PROPERTIES
         ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
@@ -253,6 +313,7 @@ if(BUILD_TESTING)
     add_test(NAME ui_scan COMMAND rivadisk_ui_scan_tests)
     set_tests_properties(ui_scan PROPERTIES
         ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+    endif()  # NOT RIVADISK_BUILD_WIN32
 
     if(UNIX AND NOT APPLE AND NOT ANDROID)
         add_executable(rivadisk_linux_scanner_tests tests/linux_scanner_test.cpp)
@@ -277,10 +338,15 @@ rivadisk_set_warnings(rivadisk_scan_bench)
 # ---------------------------------------------------------------------------
 # Install and packaging
 # ---------------------------------------------------------------------------
-install(TARGETS rivadisk
-    RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR}
-    BUNDLE DESTINATION .
-    ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR})
+if(RIVADISK_BUILD_WIN32)
+    install(TARGETS rivadisk-win32
+        RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
+else()
+    install(TARGETS rivadisk
+        RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR}
+        BUNDLE DESTINATION .
+        ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR})
+endif()
 install(DIRECTORY rules/ DESTINATION ${CMAKE_INSTALL_DATADIR}/rivadisk/rules)
 install(FILES LICENSE README.md ARCHITECTURE.md
     DESTINATION ${CMAKE_INSTALL_DATAROOTDIR}/doc/rivadisk)
@@ -291,11 +357,16 @@ set(CPACK_PACKAGE_NAME "RivaDisk")
 set(CPACK_PACKAGE_VENDOR "RivaDisk Project")
 set(CPACK_PACKAGE_CONTACT "RivaDisk contributors")
 set(CPACK_PACKAGE_VERSION ${PROJECT_VERSION})
-set(CPACK_PACKAGE_DESCRIPTION_SUMMARY "Native Qt6 disk analyzer and deep cleaner")
+if(RIVADISK_BUILD_WIN32)
+    set(CPACK_PACKAGE_DESCRIPTION_SUMMARY "Native Win32 disk analyzer and deep cleaner")
+    set(CPACK_PACKAGE_EXECUTABLES "rivadisk-win32;RivaDisk")
+else()
+    set(CPACK_PACKAGE_DESCRIPTION_SUMMARY "Native Qt6 disk analyzer and deep cleaner")
+    set(CPACK_PACKAGE_EXECUTABLES "rivadisk;RivaDisk")
+endif()
 set(CPACK_PACKAGE_HOMEPAGE_URL "https://github.com/M5Devs/RivaDisk")
 set(CPACK_RESOURCE_FILE_LICENSE "${CMAKE_CURRENT_SOURCE_DIR}/LICENSE")
 set(CPACK_PACKAGE_INSTALL_DIRECTORY "RivaDisk")
-set(CPACK_PACKAGE_EXECUTABLES "rivadisk;RivaDisk")
 if(WIN32)
     set(CPACK_GENERATOR "ZIP;NSIS")
 elseif(APPLE)

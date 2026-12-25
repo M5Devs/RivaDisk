@@ -1,6 +1,6 @@
 # RivaDisk Architecture
 
-> **Status: Milestone 6 (AI explainer, history, maintenance, CI/packaging).**
+> **Status: Milestone 7 (native Win32 frontend, no Qt).**
 > This document records what MangoDisk does, how RivaDisk reproduces those
 > features in C/C++ and Qt6, and what is intentionally still a stub. RivaDisk is
 > licensed GPL-3.0-or-later, the same license as its upstream inspiration, so
@@ -179,13 +179,16 @@ with the coverage notice below the chart.
 * Rule data stays declarative TOML so adding a cache target needs no rebuild.
 * Same GPL-3.0-or-later license, with credit to MangoDisk.
 
-**Non-goals after M6**
+**Non-goals after M7**
 
 * Package-manager uninstallation is still driven by the native package tool,
   not reimplemented; RivaDisk inventories apps and scans leftovers safely.
-* No elevated helper, tray/floating monitor, live system monitor or localization
-  yet. The optional AI explainer is deliberately narrow: metadata-only questions,
-  no chat history and no file-content upload.
+* No elevated helper, tray/floating monitor, live system monitor, localization
+  or headless CLI yet. The optional AI explainer is deliberately narrow:
+  metadata-only questions, no chat history and no file-content upload.
+* The Qt6/History/AI/Settings surfaces remain the full-featured desktop UI; the
+  M7 Win32 frontend intentionally covers analysis, cleanup, duplicates and
+  app/startup management, not the AI settings or JSONL history pages.
 
 ### 2.2 Layer diagram
 
@@ -212,6 +215,9 @@ with the coverage notice below the chart.
    └───────────────────────┘  └───────────────────────┘  └───────────────────────┘
 ```
 
+A parallel frontend sits beside `ui/`: `win32/` includes only Win32 headers and
+links `rivadisk_core` + `rivadisk_platform` directly, with no Qt dependency.
+
 `core/` includes no Qt and no `<windows.h>`/`<sys/*>` header. `ui/` includes no
 platform header; it receives `std::unique_ptr<IPlatformFactory>` from
 `rivadisk::createPlatformFactory()`, which is defined exactly once by the
@@ -234,10 +240,11 @@ covers Android).
 | Uninstaller / application inventory | M5 ✅ | `IAppManager`, `InstalledApp`, `AppLeftover` | XDG `.desktop`, macOS bundles, registry uninstall keys |
 | Startup items | M5 ✅ | `IStartupManager`, `StartupEntry` | XDG/systemd, registry Run, LaunchAgents |
 | Privacy cleanup | M5 ✅ | `IPrivacyCleaner`, `PrivacyTypes` | browser profile/config roots and recent-file stores |
+| Native Win32 UI | M7 ✅ | `win32/Win32App`, `win32/Win32Treemap` | `win32/` + standard Win32 DLLs, no Qt |
 | Optional AI explanations | M6 ✅ | `ui/AiExplainer`, pure metadata/request/response helpers | OpenAI-compatible HTTP(S) endpoint via Qt6::Network |
 | Action history | M6 ✅ | `HistoryLog` (append-only JSONL) | application data directory |
 | Maintenance / system info | M6 ✅ | `ISystemUtils`, `ITrashService::location()` | open Trash/app data/rules; refresh mounts; export diagnostics |
-| History comparison | M7 | `IHistoryStore` | — |
+| History comparison | M8 | `IHistoryStore` | — |
 | Live monitoring | later | `ISystemMonitor` | per-OS counters |
 
 ### 2.4 Data model
@@ -480,9 +487,11 @@ scanner, Linux app/startup services, privacy cleaner, AI request/response
 serialization, JSONL history round-trips, all M5 and M6 pages, the full
 291-document rule catalog, matcher/applicability evaluation, dry-run/trash/
 permanent execution, protected-root rejection and valid `.trashinfo` output.
-The suite also runs under headless Xvfb. Windows sources are cross-checked with
-`x86_64-w64-mingw32-g++ -D_WIN32_WINNT=0x0601 -fsyntax-only`; the CI macOS job is
-the first real AppleClang build of `platform/unix/macos/`.
+The suite also runs under headless Xvfb. Windows core/platform sources are
+compiled natively on `windows-latest` and cross-linked from Linux with
+`x86_64-w64-mingw32-g++-posix -D_WIN32_WINNT=0x0601` into
+`rivadisk-win32.exe`; the CI macOS job is the first real AppleClang build of
+`platform/unix/macos/`.
 
 ### 2.11 Milestones
 
@@ -494,7 +503,8 @@ the first real AppleClang build of `platform/unix/macos/`.
 | **M4 ✅** | MangoDisk Schema v3 + project-artifact import with GPLv3 provenance, strict Qt-free TOML loader, applicability/matcher evaluator, protected-root guards, dry-run measurement, FreeDesktop/Recycle Bin/`~/.Trash` execution, explicit permanent deletion, post-cleanup verification and the cleanup UI. |
 | **M5 ✅** | Content-based duplicate finder + smart selection, project-artifact scanning, app inventory/leftovers, startup manager, privacy cleaner and their Qt pages. |
 | **M6 ✅** | Optional metadata-only AI explainer with offline-tested JSON, JSONL history, Maintenance/System Info + safe triggers, Settings/About with GPLv3 viewer, install/CPack and 3-runner CI. |
-| M7 | History/compare, localization, elevated helper, deeper package-manager uninstall, AppImage/MSI polish, CLI. |
+| **M7 ✅** | Native Win32 GUI (`win32/`) for Windows 7+ with zero Qt dependency, Win7 manifest, dynamic DPI APIs, threaded analysis, GDI treemap, cleanup/duplicates/apps views, native/cross CI. |
+| M8 | History/compare, localization, elevated helper, deeper package-manager uninstall, AppImage/MSI polish, CLI. |
 
 ### 2.12 Build and layout
 
@@ -505,6 +515,14 @@ RivaDisk/
 ├── ARCHITECTURE.md
 ├── README.md
 ├── LICENSE                     GPL-3.0
+├── cmake/
+│   └── mingw-w64-x86_64.cmake  Linux → Windows cross toolchain
+├── win32/                      native Win32 frontend (no Qt)
+│   ├── main.cpp
+│   ├── Win32App.{hpp,cpp}
+│   ├── Win32Treemap.{hpp,cpp}
+│   ├── rivadisk.manifest
+│   └── rivadisk.rc
 ├── core/                       OS-agnostic contracts and value types
 │   ├── ApplicationInfo.hpp
 │   ├── CleanupTypes.hpp
@@ -547,6 +565,10 @@ rivadisk_platform (STATIC)  │
 rivadisk_ui (STATIC, Qt6) ──┘
      ▲
   rivadisk (executable, WIN32/MACOSX_BUNDLE)
+
+rivadisk_platform (STATIC)
+     ▲
+rivadisk-win32 (executable, WIN32, no Qt)  [RIVADISK_BUILD_WIN32=ON]
 ```
 
 CMake picks the platform directory once:
@@ -578,3 +600,81 @@ endif()
   `2db64eee81c4e2680ca49eb761bd0ac8def035a5` under GPL-3.0. Provenance and the
   upstream license are recorded in `rules/README.md` and
   `rules/UPSTREAM-LICENSE-GPL-3.0.txt`.
+
+### 2.14 Native Win32 frontend (M7)
+
+`win32/` is a second presentation layer, not a wrapper around Qt. It includes
+`<windows.h>`/`<commctrl.h>` and links `rivadisk_core` and
+`rivadisk_platform` directly. The build option and cross toolchain are:
+
+```bash
+cmake -S . -B build/win32 -G Ninja \
+  -DCMAKE_TOOLCHAIN_FILE=cmake/mingw-w64-x86_64.cmake \
+  -DRIVADISK_BUILD_WIN32=ON -DBUILD_TESTING=ON
+cmake --build build/win32
+```
+
+When the option is enabled, CMake does not call `find_package(Qt6)`, does not
+create `rivadisk_ui`, and installs/package the `rivadisk-win32` target instead.
+The target is compiled for `_WIN32_WINNT=0x0601`, `UNICODE` and `_UNICODE`,
+uses a Common Controls v6 manifest (`win32/rivadisk.manifest`), and links only
+`user32`, `gdi32`, `comctl32`, `shell32`, `ole32`, `shlwapi`, `advapi32` (plus
+the platform/static core). MinGW uses `-static`; an import inspection must show
+no Qt and no `libwinpthread-1.dll`.
+
+#### Lifecycle and threading
+
+```text
+WinMain
+  ├─ resolve SetProcessDpiAwarenessContext via GetProcAddress
+  ├─ InitCommonControlsEx
+  ├─ Win32App (factory + scanner/cleanup/duplicate/app/startup services)
+  └─ message loop
+       ├─ WM_APP_SCAN_PROGRESS  ← PostMessageW from scan worker
+       ├─ WM_APP_SCAN_DONE      ← heap-allocated ScanResult*
+       ├─ WM_APP_CLEANUP_DONE   ← heap-allocated CleanupOutcome*
+       └─ WM_APP_DUPLICATE_DONE ← heap-allocated DuplicateScanResult*
+```
+
+Workers own blocking backend calls; the UI thread owns every HWND and every
+`FileNode`/result pointer. Completion payloads are allocated by the worker and
+deleted by the GUI handler, so no backend object is shared across threads.
+Closing the window requests cancellation and joins all workers before the
+platform services are released.
+
+#### Native views
+
+* **Sidebar** — `SysTreeView32` with Space Analysis, Large Files, Deep
+  Cleanup, Duplicate Files and Apps & Startup. `TVN_SELCHANGED` switches the
+  visible control group and re-runs DPI-aware layout.
+* **Space Analysis** — `CBS_DROPDOWNLIST` volume selector plus editable path,
+  Scan/Cancel/Up/Reset, `Win32Treemap`, and a `SysListView32` of the selected
+  folder. `Win32Treemap` calls `core::squarify`, paints through a compatible
+  memory DC (double buffering), draws hover tooltips, and posts selection/zoom
+  messages to the parent. The list and treemap are synchronized in both
+  directions.
+* **Large Files** — `core::findLargestFiles`; `LVN_COLUMNCLICK` changes a
+  stable sort over the bounded result vector. Right-click offers Explorer and
+  copied path.
+* **Deep Cleanup** — loads Windows Schema v3 rules and project-artifact rules,
+  scans through `ICleanupEngine`, shows checkboxes/risk/state/reclaimable bytes,
+  and executes Recycle Bin or permanently-delete requests only after explicit
+  confirmation. Project workspaces are measured with `ProjectArtifactScanner`.
+* **Duplicates** — `IDuplicateFinder` results grouped by content hash; Smart
+  Select leaves one `keepRecommended` copy unchecked in every group and the
+  action path enforces the same invariant even if a user checks all rows.
+* **Apps & Startup** — `IAppManager` and `IStartupManager` populate two native
+  report views; only `canToggle` startup entries can be flipped.
+
+#### Compatibility and DPI
+
+The binary imports no Windows 10-only entry points. DPI awareness is selected at
+runtime: `SetProcessDpiAwarenessContext(PER_MONITOR_AWARE_V2)` when available,
+otherwise `SetProcessDPIAware`; `GetDpiForWindow` is also resolved dynamically
+and falls back to `GetDeviceCaps(LOGPIXELSY)`. `WM_DPICHANGED` recreates the UI
+font, applies the suggested window rectangle, and re-runs `layout()`.
+
+CI has two independent Win32 gates: a native `windows-latest` job that builds
+`rivadisk-win32.exe` and runs the portable core/platform tests, and a Linux
+`win32-cross` job that links the same executable with
+`x86_64-w64-mingw32-g++-posix` and rejects Qt or non-static runtime imports.

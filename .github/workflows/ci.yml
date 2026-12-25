@@ -62,11 +62,80 @@ jobs:
           msystem: MINGW64
           update: false
           install: mingw-w64-x86_64-gcc
+      - name: Verify core and platform remain Qt-free
+        shell: bash
+        run: |
+          if grep -RnE '#include[[:space:]]*[<"]Q' core platform; then
+            echo "core/platform must not include Qt headers" >&2
+            exit 1
+          fi
+          echo "OK: core/platform Qt-free"
+
       - name: Verify windows backend syntax with Win7+ target
         shell: msys2 {0}
         run: |
           g++ -std=c++20 -D_WIN32_WINNT=0x0601 -Wall -Wextra -Wpedantic -Wshadow \
             -fsyntax-only -I. -Ithird_party core/*.cpp platform/windows/*.cpp
+
+  win32-native:
+    name: Windows 7+ native Win32 (core tests)
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Configure native Win32 build (no Qt)
+        shell: pwsh
+        run: >
+          cmake -S . -B build/win32
+          -DRIVADISK_BUILD_WIN32=ON
+          -DBUILD_TESTING=ON
+          -DCMAKE_BUILD_TYPE=Release
+      - name: Build native Win32 executable and core tests
+        shell: pwsh
+        run: cmake --build build/win32 --config Release
+      - name: Run Windows core tests
+        shell: pwsh
+        run: >
+          ctest --test-dir build/win32 -C Release --output-on-failure
+          -R "core_file_node|large_files|treemap_layout|sunburst_layout|scan_export|history_log|duplicate_finder|project_artifact|cleanup_rules|cleanup_engine|platform_backend"
+      - name: Upload native Win32 executable
+        uses: actions/upload-artifact@v4
+        with:
+          name: rivadisk-win32
+          path: build/win32/**/rivadisk-win32.exe
+
+  win32-cross:
+    name: Linux cross-compile (MinGW Win7+)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install MinGW-w64 POSIX toolchain
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y cmake ninja-build g++-mingw-w64-x86-64-posix
+      - name: Configure cross build (Qt not required)
+        run: >
+          cmake -S . -B build/win32
+          -G Ninja
+          -DCMAKE_TOOLCHAIN_FILE=cmake/mingw-w64-x86_64.cmake
+          -DRIVADISK_BUILD_WIN32=ON
+          -DBUILD_TESTING=ON
+          -DCMAKE_BUILD_TYPE=Release
+      - name: Build and link native Win32 executable
+        run: cmake --build build/win32 --target rivadisk-win32
+      - name: Verify zero Qt/Win10 URL imports and static runtime
+        run: |
+          imports="$(x86_64-w64-mingw32-objdump -p build/win32/rivadisk-win32.exe | sed -n 's/^[[:space:]]*DLL Name: //p' | sort -u)"
+          echo "$imports"
+          if echo "$imports" | grep -Eiq 'qt6|libwinpthread'; then
+            echo "unexpected dependency" >&2
+            exit 1
+          fi
+          echo "OK: standard Win32 DLLs only"
+      - name: Upload cross-compiled executable
+        uses: actions/upload-artifact@v4
+        with:
+          name: rivadisk-win32-cross
+          path: build/win32/rivadisk-win32.exe
 
   macos:
     name: macOS (AppleClang + Qt6)

@@ -10,13 +10,13 @@ deletions) and replaces the Tauri/Rust/WebView stack with a native Qt6 binary
 and direct OS interfaces.
 
 **License:** GPL-3.0-or-later. See [LICENSE](LICENSE).
-**Status:** Milestone 6 — real scanning, interactive analysis, a deep-cleanup
+**Status:** Milestone 7 — real scanning, interactive analysis, a deep-cleanup
 engine backed by 291 MangoDisk-compatible TOML rules, project-artifact detection,
 content-based duplicate discovery with smart keep-one selection, installed-app
 inventory with leftover scanning, startup-item management, privacy cleanup,
-optional AI explanations, local action history, host diagnostics, and
-cross-platform CI/packaging. Every destructive path is Trash-first and
-explicitly confirmed.
+optional AI explanations, local action history, host diagnostics, a pure
+Win32 GUI for Windows 7+, and cross-platform CI/packaging. Every destructive
+path is Trash-first and explicitly confirmed.
 
 ---
 
@@ -34,11 +34,11 @@ explicitly confirmed.
 * **Readable layering.** OS-specific code lives only in `platform/<os>/`; the
   core is Qt-free and testable; the UI sees interfaces only.
 
-## Current state (M6)
+## Current state (M7)
 
 | Area | State |
 | --- | --- |
-| CMake build (C++20 / C17, Qt6 Widgets + Concurrent + Network) | working |
+| CMake build (C++20 / C17; Qt6 Widgets + Concurrent + Network by default, or native Win32 with `-DRIVADISK_BUILD_WIN32=ON`) | working |
 | `core/` contracts: `FileNode`, `IDiskScanner`, `ICleanupEngine`, `IDuplicateFinder`, `ISystemUtils` | complete, Qt-free |
 | `core/` analysis algorithms: file categories, Top-N large files, squarified treemap, sunburst layout, JSON/Markdown export | complete, Qt-free |
 | `core/` cleanup: strict Schema v3 TOML loader, applicability/matcher evaluator, safety guards, shared cleanup engine | complete, Qt-free |
@@ -48,10 +48,11 @@ explicitly confirmed.
 | `platform/unix/linux/` | parallel `openat`/`getdents64`/`statx` scanner, `fstatat`/`stat64` fallback, Android storage roots; FreeDesktop Trash cleanup |
 | `platform/windows/` | NTFS USN fast path + parallel `FindFirstFileExW` walker (Windows 7+); Recycle Bin cleanup |
 | `platform/unix/macos/` | `getattrlistbulk` scanner + `getfsstat` volumes, APFS firmlink/dataless awareness (APPLE-only); `~/.Trash` cleanup |
-| `ui/` | sidebar shell, threaded Space Analysis with interactive treemap/sunburst, Large Files table, Deep Cleanup page with project-workspace scanning, Duplicate Files page, Uninstaller/leftovers page, Startup page, Privacy page, optional AI explainer, History page, Maintenance/System Info page, Settings/About with license viewer |
+| `ui/` | Qt6 sidebar shell, threaded Space Analysis with interactive treemap/sunburst, Large Files table, Deep Cleanup page with project-workspace scanning, Duplicate Files page, Uninstaller/leftovers page, Startup page, Privacy page, optional AI explainer, History page, Maintenance/System Info page, Settings/About with license viewer |
+| `win32/` | **M7 native Win32 GUI**, no Qt: sidebar navigation, threaded Space Analysis with double-buffered GDI treemap, Large Files, Deep Cleanup, Duplicates, Apps & Startup; Win7+ manifest and dynamic DPI APIs |
 | `rules/` | 291 MangoDisk Schema v3 + project-artifact TOML files with GPLv3 provenance, plus strict loader support |
 | `rules/`, install, CPack | runtime rules lookup, `install` rules and TGZ/DEB/ZIP/NSIS/DragNDrop package configuration |
-| CI | GitHub Actions for Linux (GCC + Qt6 + Xvfb), Windows (MSVC + Qt6, MinGW Win7+ syntax) and macOS (AppleClang + Qt6) |
+| CI | GitHub Actions for Linux (GCC + Qt6 + Xvfb), Windows Qt6 (MSVC), Windows native Win32 core tests, Linux MinGW cross-link and macOS (AppleClang + Qt6) |
 
 The Space Analysis page is really wired: it lists the machine's volumes, runs
 `IDiskScanner::scan()` on a `QtConcurrent` worker and publishes progress through
@@ -87,7 +88,7 @@ Requirements:
 
 * CMake ≥ 3.21 and Ninja (or another generator)
 * A C++20 compiler: GCC ≥ 11, Clang ≥ 15, MSVC 19.30+
-* Qt6 ≥ 6.4 development packages (`Core`, `Gui`, `Widgets`, `Concurrent`, `Network`)
+* Qt6 ≥ 6.4 development packages (`Core`, `Gui`, `Widgets`, `Concurrent`, `Network`) for the default desktop UI; the native Win32 target does not use Qt.
 
 Debian/Ubuntu:
 
@@ -177,14 +178,57 @@ The Linux/Android backend is selected automatically (`ANDROID` is also `UNIX`).
 Shared-storage scans require the runtime storage permission; Android 4.4/32-bit
 builds use the `stat64` fallback and `_FILE_OFFSET_BITS=64`.
 
+## Native Win32 frontend (M7)
+
+The `win32/` directory builds `rivadisk-win32.exe` directly against
+`rivadisk_core` and `rivadisk_platform`. It contains no Qt code and does not
+require Qt6 to be installed. It targets Windows 7 SP1+ (`_WIN32_WINNT=0x0601`)
+with a Common Controls v6 manifest and embeds the standard Win32 libraries only.
+
+Cross-build from Linux with the POSIX MinGW toolchain:
+
+```bash
+sudo apt install cmake ninja-build g++-mingw-w64-x86-64-posix
+cmake --preset win32
+cmake --build --preset win32
+# -> build/win32/rivadisk-win32.exe
+```
+
+`GetDpiForWindow` and `SetProcessDpiAwarenessContext` are resolved with
+`GetProcAddress`; Windows 7 falls back to `SetProcessDPIAware` and
+`GetDeviceCaps`. The executable links `-static` under MinGW, so no
+`libwinpthread-1.dll` is required. A native Windows build uses:
+
+```powershell
+cmake -S . -B build/win32 -DRIVADISK_BUILD_WIN32=ON -DBUILD_TESTING=ON
+cmake --build build/win32 --config Release
+ctest --test-dir build/win32 -C Release --output-on-failure
+```
+
+The Space Analysis page runs `IDiskScanner::scan()` on a `std::thread` and
+posts progress and completion messages with `PostMessageW`. The treemap is a
+double-buffered GDI child window that reuses `core/TreemapLayout`; hover
+tooltips, click selection, double-click drill-down, Up/Reset, and
+Open in Explorer/Copy Path context menus are wired. The adjacent
+`SysListView32` shows the current folder's children with exact allocated
+sizes and the scan coverage summary.
+
+Deep Cleanup loads `rules/windows/` through the shared `ICleanupEngine`, plus
+the project-artifact rules for a chosen workspace. It shows checkboxes, risk,
+state and reclaimable bytes; **Move to Recycle Bin** is the default action and
+permanent deletion requires a separate warning confirmation. Duplicates use
+`IDuplicateFinder`, a Smart Select action that always retains at least one copy
+per group, and Recycle Bin removal. Apps & Startup reuse `WindowsAppManager`
+and `WindowsStartupManager`.
+
 ## Platform support
 
 | Platform | Scanner backend | Cleanup/Trash | App/startup/privacy | CI |
 | --- | --- | --- | --- | --- |
 | Linux | `openat` + `getdents64` + `statx`, `fstatat`/`stat64` fallback | FreeDesktop Trash | XDG/systemd/browser profiles | Ubuntu GCC + Qt6, Debug & Release, Xvfb, CPack TGZ |
-| Windows | NTFS USN/MFT fast path + `FindFirstFileExW` fallback | Recycle Bin (`SHFileOperationW`) | Registry uninstall keys/Run keys/app data | MSVC + Qt6; MinGW `-D_WIN32_WINNT=0x0601` syntax gate |
+| Windows | NTFS USN/MFT fast path + `FindFirstFileExW` fallback | Recycle Bin (`SHFileOperationW`) | Registry uninstall keys/Run keys/app data | MSVC + Qt6; native Win32 core tests; MinGW cross-link `rivadisk-win32.exe` |
 | macOS | `getattrlistbulk` + `getfsstat` | `~/.Trash` | `.app` bundles/LaunchAgents/Library profiles | AppleClang + Qt6, first real macOS compile |
-| Android | Linux scanner with storage permissions | platform shares (`Trash` unavailable) | not targeted in M6 | build locally with Qt `qt-cmake` |
+| Android | Linux scanner with storage permissions | platform shares (`Trash` unavailable) | not part of the M7 target set | build locally with Qt `qt-cmake` |
 
 ## Packaging and CI
 
@@ -210,11 +254,13 @@ RivaDisk/
 ├── CMakeLists.txt          # targets + platform selection
 ├── CMakePresets.json
 ├── ARCHITECTURE.md         # upstream analysis, design, feature mapping
+├── cmake/                  # MinGW-w64 x86_64 cross toolchain
 ├── core/                   # Qt-free contracts and value types
 ├── platform/unix/linux/    # Linux + Android scanner/system utils
 ├── platform/unix/macos/    # macOS scanner/system utils (APPLE only)
 ├── platform/windows/       # Windows 7+ NTFS/USN scanner/system utils
 ├── ui/                     # Qt6 Widgets shell, optional AI, history/maintenance
+├── win32/                  # M7 native Win32 GUI (no Qt, Win7+)
 ├── rules/                  # 291 imported Schema v3/project-artifact rules
 ├── third_party/            # vendored toml++ 3.5.2 and xxHash 0.8.3
 ├── .github/workflows/      # Linux/Windows/macOS CI
@@ -222,8 +268,9 @@ RivaDisk/
 └── tests/                  # core, platform, scanner and UI tests
 ```
 
-The target graph is `rivadisk_core → rivadisk_platform → rivadisk_ui →
-rivadisk`, with exactly one platform library compiled per build.
+The default target graph is `rivadisk_core → rivadisk_platform →
+rivadisk_ui → rivadisk`. With `-DRIVADISK_BUILD_WIN32=ON` the Qt UI is skipped
+and the graph is `rivadisk_core → rivadisk_platform → rivadisk-win32`.
 
 ## Roadmap
 
@@ -235,7 +282,8 @@ rivadisk`, with exactly one platform library compiled per build.
 | **M4 ✅** | 291 MangoDisk-compatible rules with GPLv3 provenance, strict TOML loader, matcher/applicability engine, dry-run planner, protected-root guards, Trash/permanent execution, verification and Deep Cleanup UI. |
 | **M5 ✅** | Content-based duplicate finder with smart selection, project-artifact scanner wired to the cleanup page, installed-app inventory with leftover scanning, reversible startup management, privacy cleanup, and their Qt pages. |
 | **M6 ✅** | Optional OpenAI-compatible AI file/rule explainer (metadata only, disabled by default), local JSONL action history, Maintenance/System Info page with safe triggers, polished Settings/About with GPLv3 viewer, install/CPack and 3-runner CI. |
-| M7 | History comparison, localization, elevated helper for SYSTEM/root-owned data, deeper package-manager uninstall, AppImage/MSI polish, headless CLI. |
+| **M7 ✅** | Native Win32 GUI for Windows 7+ with zero Qt dependency, double-buffered treemap, threaded scan/cancel, Large Files, Deep Cleanup, Duplicates, Apps & Startup, Win7+ manifest, dynamic DPI APIs and MinGW/native CI. |
+| M8 | History comparison, localization, elevated helper for SYSTEM/root-owned data, deeper package-manager uninstall, AppImage/MSI polish, headless CLI. |
 
 ## Credits and license
 

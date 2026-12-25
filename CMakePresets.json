@@ -25,6 +25,18 @@
         "CMAKE_BUILD_TYPE": "Release",
         "BUILD_TESTING": "ON"
       }
+    },
+    {
+      "name": "win32",
+      "displayName": "Windows 7+ native Win32 (MinGW cross)",
+      "generator": "Ninja",
+      "binaryDir": "${sourceDir}/build/win32",
+      "toolchainFile": "${sourceDir}/cmake/mingw-w64-x86_64.cmake",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Release",
+        "BUILD_TESTING": "ON",
+        "RIVADISK_BUILD_WIN32": "ON"
+      }
     }
   ],
   "buildPresets": [
@@ -35,6 +47,10 @@
     {
       "name": "release",
       "configurePreset": "release"
+    },
+    {
+      "name": "win32",
+      "configurePreset": "win32"
     }
   ]
 }

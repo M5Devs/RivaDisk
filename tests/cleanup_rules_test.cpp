@@ -75,11 +75,18 @@ int main() {
     const auto unknownKey = RuleLoader::parseDocument("unknown.toml", unknownDocument);
     check(!unknownKey.issues.empty(), "unknown key is rejected");
 
+#ifdef _WIN32
+    check(cleanup::isProtectedPath("C:\\Windows"), "Windows system tree is protected");
+    check(cleanup::isProtectedPath("C:\\Program Files"), "Program Files is protected");
+    check(cleanup::isProtectedPath("C:\\Windows\\System32"), "System32 is protected");
+    check(!cleanup::isProtectedPath("C:\\RivaDiskTemp"), "temporary directory is usable for matching cleanup");
+#else
     check(cleanup::isProtectedPath("/"), "root is protected");
     check(cleanup::isProtectedPath("/usr/share"), "system tree is protected");
     check(cleanup::isProtectedPath("/System/Library"), "macOS system tree is protected");
     check(cleanup::isProtectedPath("/bin"), "bin is protected");
     check(!cleanup::isProtectedPath("/tmp"), "temporary directory is usable for matching cleanup");
+#endif
 
     const auto fixture = makeFixture();
     test::TestSystemUtils systemUtils(fixture / "home", fixture);
