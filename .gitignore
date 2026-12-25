@@ -1,0 +1,20 @@
+# Build output
+build/
+build-*/
+compile_commands.json
+
+# Qt Creator / IDE state
+*.user
+CMakeLists.txt.user*
+.vscode/
+.idea/
+
+# OS noise
+.DS_Store
+Thumbs.db
+
+# Runtime data
+*.log
+
+# Agent-local memory (not project source)
+.openhands/

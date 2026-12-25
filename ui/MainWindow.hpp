@@ -1,0 +1,45 @@
+// RivaDisk - GPLv3 - see LICENSE
+// Application shell: sidebar + stacked pages + backend status. Owns the
+// platform objects created by the factory and hands non-owning pointers to the
+// pages.
+
+#pragma once
+
+#include <QHash>
+#include <QMainWindow>
+#include <memory>
+
+#include "core/IPlatformFactory.hpp"
+
+class QLabel;
+class QStackedWidget;
+
+namespace rivadisk::ui {
+
+class Sidebar;
+
+class MainWindow final : public QMainWindow {
+    Q_OBJECT
+
+public:
+    explicit MainWindow(std::unique_ptr<IPlatformFactory> factory, QWidget* parent = nullptr);
+
+private:
+    void buildPages();
+    void showPage(const QString& pageId);
+
+    // Declared first so the factory outlives everything it created.
+    std::unique_ptr<IPlatformFactory> m_factory;
+    std::unique_ptr<IDiskScanner> m_scanner;
+    std::unique_ptr<ICleanupEngine> m_cleanup;
+    std::unique_ptr<IDuplicateFinder> m_duplicates;
+    std::unique_ptr<ISystemUtils> m_systemUtils;
+
+    Sidebar* m_sidebar = nullptr;
+    QStackedWidget* m_stack = nullptr;
+    QHash<QString, int> m_pageIndex;
+    QLabel* m_statusBackend = nullptr;
+    QLabel* m_statusScope = nullptr;
+};
+
+}  // namespace rivadisk::ui
