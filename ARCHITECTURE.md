@@ -521,6 +521,8 @@ RivaDisk/
 │   ├── main.cpp
 │   ├── Win32App.{hpp,cpp}
 │   ├── Win32Treemap.{hpp,cpp}
+│   ├── Win32Util.hpp
+│   ├── README.md
 │   ├── rivadisk.manifest
 │   └── rivadisk.rc
 ├── core/                       OS-agnostic contracts and value types
