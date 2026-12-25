@@ -1,0 +1,89 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  linux:
+    name: Linux (GCC + Qt6 + Xvfb)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install build and test dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y cmake ninja-build g++ qt6-base-dev qt6-base-dev-tools xvfb
+      - name: Configure Debug
+        run: cmake --preset debug
+      - name: Build Debug
+        run: cmake --build --preset debug
+      - name: Test Debug
+        run: xvfb-run -a ctest --test-dir build/debug --output-on-failure
+      - name: Configure Release
+        run: cmake --preset release
+      - name: Build Release
+        run: cmake --build --preset release
+      - name: Test Release
+        run: xvfb-run -a ctest --test-dir build/release --output-on-failure
+      - name: Package (TGZ smoke test)
+        run: cpack --config build/release/CPackConfig.cmake -G TGZ -B package
+
+  windows:
+    name: Windows (MSVC + Qt6, MinGW Win7+ syntax)
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Qt6
+        uses: jurplel/install-qt-action@v4
+        with:
+          version: '6.8.2'
+          arch: win64_msvc2022_64
+          cache: true
+      - name: Activate MSVC
+        uses: ilammy/msvc-dev-cmd@v1
+      - name: Configure Release
+        shell: pwsh
+        run: cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=ON -DCMAKE_PREFIX_PATH="$env:QT_ROOT_DIR"
+      - name: Build Release
+        shell: pwsh
+        run: cmake --build build --config Release
+      - name: Test
+        shell: pwsh
+        run: ctest --test-dir build --output-on-failure
+      - name: Install MinGW for Win7+ syntax check
+        uses: msys2/setup-msys2@v2
+        with:
+          msystem: MINGW64
+          update: false
+          install: mingw-w64-x86_64-gcc
+      - name: Verify windows backend syntax with Win7+ target
+        shell: msys2 {0}
+        run: |
+          g++ -std=c++20 -D_WIN32_WINNT=0x0601 -Wall -Wextra -Wpedantic -Wshadow \
+            -fsyntax-only -I. -Ithird_party core/*.cpp platform/windows/*.cpp
+
+  macos:
+    name: macOS (AppleClang + Qt6)
+    runs-on: macos-latest
+    env:
+      QT_QPA_PLATFORM: offscreen
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Qt6 and Ninja
+        run: brew install qt ninja
+      - name: Configure Release
+        run: |
+          cmake -S . -B build -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DBUILD_TESTING=ON \
+            -DCMAKE_PREFIX_PATH="$(brew --prefix qt)"
+      - name: Build Release
+        run: cmake --build build
+      - name: Test
+        run: ctest --test-dir build --output-on-failure

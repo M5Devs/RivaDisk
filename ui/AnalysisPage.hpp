@@ -16,6 +16,7 @@
 
 #include "core/IDiskScanner.hpp"
 #include "core/ISystemUtils.hpp"
+#include "ui/AiExplainer.hpp"
 
 class QCheckBox;
 class QComboBox;
@@ -27,6 +28,10 @@ class QStandardItem;
 class QStandardItemModel;
 class QTimer;
 class QTreeView;
+
+namespace rivadisk {
+class HistoryLog;
+}
 
 namespace rivadisk::ui {
 
@@ -63,6 +68,8 @@ public:
                  QWidget* parent = nullptr);
     ~AnalysisPage() override;
 
+    void setHistoryLog(rivadisk::HistoryLog* history) { m_historyLog = history; }
+
 public slots:
     void refreshVolumes();
     void startScan();
@@ -70,6 +77,7 @@ public slots:
 signals:
     void scanStarted();
     void scanFinished(bool ok);
+    void explainRequested(const rivadisk::ui::AiExplainContext& context);
 
 private slots:
     void onProgress();
@@ -84,6 +92,7 @@ private slots:
     void resetZoom();
     void exportJson();
     void exportMarkdown();
+    void explainSelected();
 
 private:
     struct HistoryEntry {
@@ -109,6 +118,7 @@ private:
 
     IDiskScanner* m_scanner = nullptr;
     ISystemUtils* m_systemUtils = nullptr;
+    rivadisk::HistoryLog* m_historyLog = nullptr;
     ScanStore* m_store = nullptr;
 
     QComboBox* m_volumeCombo = nullptr;
@@ -129,6 +139,7 @@ private:
     QLabel* m_breadcrumb = nullptr;
     QPushButton* m_upButton = nullptr;
     QPushButton* m_resetButton = nullptr;
+    QPushButton* m_explainButton = nullptr;
 
     QComboBox* m_historyCombo = nullptr;
     QPushButton* m_exportJson = nullptr;
@@ -144,6 +155,7 @@ private:
     QHash<const FileNode*, QStandardItem*> m_itemByNode;
     QHash<const FileNode*, const FileNode*> m_parentByNode;
     std::vector<const FileNode*> m_crumbNodes;
+    const FileNode* m_selectedNode = nullptr;
     std::vector<HistoryEntry> m_history;
     bool m_syncingSelection = false;
     bool m_loadingHistory = false;

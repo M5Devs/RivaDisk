@@ -28,6 +28,7 @@
 #include <utility>
 
 #include "core/Formatting.hpp"
+#include "core/HistoryLog.hpp"
 #include "core/ScanExport.hpp"
 #include "ui/PathConversions.hpp"
 #include "ui/ScanStore.hpp"
@@ -125,6 +126,11 @@ AnalysisPage::AnalysisPage(IDiskScanner* scanner, ISystemUtils* systemUtils, Sca
     m_cancelButton->setObjectName(QStringLiteral("ghostButton"));
     m_cancelButton->setEnabled(false);
     toolbarLayout->addWidget(m_cancelButton);
+
+    m_explainButton = new QPushButton(tr("Explain with AI"));
+    m_explainButton->setObjectName(QStringLiteral("ghostButton"));
+    m_explainButton->setEnabled(false);
+    toolbarLayout->addWidget(m_explainButton);
 
     m_scanButton = new QPushButton(tr("Scan"));
     m_scanButton->setObjectName(QStringLiteral("primaryButton"));
@@ -276,6 +282,7 @@ AnalysisPage::AnalysisPage(IDiskScanner* scanner, ISystemUtils* systemUtils, Sca
     connect(m_resetButton, &QPushButton::clicked, this, &AnalysisPage::resetZoom);
     connect(m_breadcrumb, &QLabel::linkActivated, this, &AnalysisPage::onBreadcrumbActivated);
     connect(m_historyCombo, &QComboBox::currentIndexChanged, this, &AnalysisPage::onHistoryChanged);
+    connect(m_explainButton, &QPushButton::clicked, this, &AnalysisPage::explainSelected);
     connect(m_exportJson, &QPushButton::clicked, this, &AnalysisPage::exportJson);
     connect(m_exportMarkdown, &QPushButton::clicked, this, &AnalysisPage::exportMarkdown);
 
@@ -426,11 +433,33 @@ void AnalysisPage::onFinished() {
         if (m_store) {
             m_store->setResult(result);
         }
+        if (m_historyLog != nullptr) {
+            rivadisk::HistoryEntry entry;
+            entry.action = HistoryAction::Scan;
+            entry.title = "Space analysis";
+            entry.detail = result->error.code + ": " + result->error.message;
+            entry.path = result->root;
+            entry.bytes = result->tree.allocatedSize;
+            entry.files = result->tree.fileCount;
+            entry.ok = false;
+            (void)m_historyLog->append(entry);
+        }
         emit scanFinished(false);
         return;
     }
 
     displayResult(result);
+    if (m_historyLog != nullptr) {
+        rivadisk::HistoryEntry entry;
+        entry.action = HistoryAction::Scan;
+        entry.title = "Space analysis";
+        entry.detail = result->cancelled ? "Scan cancelled" : "Scan completed";
+        entry.path = result->root;
+        entry.bytes = result->tree.allocatedSize;
+        entry.files = result->tree.fileCount;
+        entry.ok = result->ok && !result->cancelled;
+        (void)m_historyLog->append(entry);
+    }
     if (result->tree.fileCount > 0 || !result->tree.children.empty()) {
         addHistoryEntry(result);
     }
@@ -672,6 +701,18 @@ void AnalysisPage::onZoomChanged(const FileNode* node) {
     selectTreeItem(node);
 }
 
+void AnalysisPage::explainSelected() {
+    if (m_selectedNode == nullptr) return;
+    AiExplainContext context;
+    context.path = fromPath(m_selectedNode->path);
+    context.name = QString::fromStdString(m_selectedNode->name);
+    context.directory = m_selectedNode->isDirectory();
+    context.bytes = m_selectedNode->allocatedSize;
+    context.files = m_selectedNode->fileCount;
+    context.source = QStringLiteral("space-analysis");
+    emit explainRequested(context);
+}
+
 void AnalysisPage::onViewChanged(int index) {
     if (m_chartStack != nullptr) {
         m_chartStack->setCurrentIndex(index == 1 ? 1 : 0);
@@ -684,6 +725,8 @@ void AnalysisPage::onTreeSelectionChanged() {
     }
     const QModelIndex current = m_tree->currentIndex();
     if (!current.isValid()) {
+        m_selectedNode = nullptr;
+        if (m_explainButton != nullptr) m_explainButton->setEnabled(false);
         m_treemap->selectNode(nullptr);
         m_sunburst->selectNode(nullptr);
         return;
@@ -694,11 +737,15 @@ void AnalysisPage::onTreeSelectionChanged() {
     }
     const quintptr raw = item->data(Qt::UserRole).value<quintptr>();
     const auto* node = reinterpret_cast<const FileNode*>(raw);
+    m_selectedNode = node;
+    if (m_explainButton != nullptr) m_explainButton->setEnabled(node != nullptr);
     m_treemap->selectNode(node);
     m_sunburst->selectNode(node);
 }
 
 void AnalysisPage::onChartSelection(const FileNode* node) {
+    m_selectedNode = node;
+    if (m_explainButton != nullptr) m_explainButton->setEnabled(node != nullptr);
     m_treemap->selectNode(node);
     m_sunburst->selectNode(node);
     if (node != nullptr && node->isDirectory()) {
@@ -712,6 +759,8 @@ void AnalysisPage::onChartSelection(const FileNode* node) {
 }
 
 void AnalysisPage::selectTreeItem(const FileNode* node) {
+    m_selectedNode = node;
+    if (m_explainButton != nullptr) m_explainButton->setEnabled(node != nullptr);
     const auto it = m_itemByNode.constFind(node);
     if (it == m_itemByNode.constEnd()) {
         return;

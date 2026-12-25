@@ -10,16 +10,24 @@
 #include <memory>
 
 #include "core/IPlatformFactory.hpp"
+#include "ui/AiExplainer.hpp"
 
 class QLabel;
 class QStackedWidget;
 
+namespace rivadisk {
+class HistoryLog;
+}
+
 namespace rivadisk::ui {
 
+class AiExplainer;
 class AnalysisPage;
 class CleanupPage;
 class DuplicatesPage;
 class LargeFilesPage;
+class HistoryPage;
+class MaintenancePage;
 class PrivacyPage;
 class StartupPage;
 class UninstallerPage;
@@ -36,6 +44,7 @@ public:
 private:
     void buildPages();
     void showPage(const QString& pageId);
+    void showExplanation(const AiExplainContext& context);
 
     // Declared first so the factory outlives everything it created.
     std::unique_ptr<IPlatformFactory> m_factory;
@@ -47,6 +56,8 @@ private:
     std::unique_ptr<IAppManager> m_appManager;
     std::unique_ptr<IStartupManager> m_startupManager;
     std::unique_ptr<IPrivacyCleaner> m_privacyCleaner;
+    std::unique_ptr<AiExplainer> m_aiExplainer;
+    std::unique_ptr<HistoryLog> m_historyLog;
 
     Sidebar* m_sidebar = nullptr;
     QStackedWidget* m_stack = nullptr;
@@ -58,6 +69,8 @@ private:
     UninstallerPage* m_uninstallerPage = nullptr;
     StartupPage* m_startupPage = nullptr;
     PrivacyPage* m_privacyPage = nullptr;
+    HistoryPage* m_historyPage = nullptr;
+    MaintenancePage* m_maintenancePage = nullptr;
     QLabel* m_statusBackend = nullptr;
     QLabel* m_statusScope = nullptr;
 };

@@ -8,6 +8,10 @@
 #define RIVADISK_RULES_DIR "rules"
 #endif
 
+#ifndef RIVADISK_INSTALL_RULES_DIR
+#define RIVADISK_INSTALL_RULES_DIR ""
+#endif
+
 namespace rivadisk {
 namespace {
 
@@ -27,7 +31,16 @@ std::filesystem::path rulesDirectory() {
     if (!overridePath.empty()) {
         return overridePath;
     }
-    return std::filesystem::path(RIVADISK_RULES_DIR);
+    const std::filesystem::path sourcePath(RIVADISK_RULES_DIR);
+    std::error_code error;
+    if (std::filesystem::is_directory(sourcePath, error)) {
+        return sourcePath;
+    }
+    const std::filesystem::path installPath(RIVADISK_INSTALL_RULES_DIR);
+    if (!installPath.empty() && std::filesystem::is_directory(installPath, error)) {
+        return installPath;
+    }
+    return sourcePath;
 }
 
 std::filesystem::path applicationDataDirectory() {

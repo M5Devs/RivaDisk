@@ -15,6 +15,10 @@ public:
 
     [[nodiscard]] virtual bool isAvailable() const noexcept = 0;
 
+    /// User-visible Trash root, when the backend has one. Windows uses the
+    /// shell Recycle Bin and may return an empty path.
+    [[nodiscard]] virtual std::filesystem::path location() const { return {}; }
+
     /// Moves one file, symlink-free directory or regular file to the platform
     /// trash. Returns false and fills `error` when the item was not moved.
     virtual bool moveToTrash(const std::filesystem::path& path, std::string* error = nullptr) = 0;

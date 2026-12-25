@@ -15,6 +15,7 @@
 
 #include "core/CleanupTypes.hpp"
 #include "core/ICleanupEngine.hpp"
+#include "ui/AiExplainer.hpp"
 
 class QComboBox;
 class QLabel;
@@ -24,6 +25,7 @@ class QTreeWidget;
 class QTreeWidgetItem;
 
 namespace rivadisk {
+class HistoryLog;
 class ISystemUtils;
 }
 
@@ -35,6 +37,8 @@ class CleanupPage final : public QWidget {
 public:
     CleanupPage(ICleanupEngine* engine, ISystemUtils* systemUtils, QWidget* parent = nullptr);
     ~CleanupPage() override;
+
+    void setHistoryLog(rivadisk::HistoryLog* history) { m_history = history; }
 
 public slots:
     void startScan();
@@ -49,6 +53,7 @@ public slots:
 
 signals:
     void scanFinished(bool ok);
+    void explainRequested(const rivadisk::ui::AiExplainContext& context);
 
 private slots:
     void onScanFinished();
@@ -58,6 +63,7 @@ private slots:
     void onExecuteFinished();
     void onProjectFinished();
     void openCurrentRoot();
+    void explainCurrent();
 
 private:
     void loadRuleMetadata();
@@ -73,6 +79,7 @@ private:
 
     ICleanupEngine* m_engine = nullptr;
     ISystemUtils* m_systemUtils = nullptr;
+    rivadisk::HistoryLog* m_history = nullptr;
 
     QComboBox* m_filter = nullptr;
     QLabel* m_summary = nullptr;
@@ -91,6 +98,7 @@ private:
     QPushButton* m_trashButton = nullptr;
     QPushButton* m_deleteButton = nullptr;
     QPushButton* m_cancelButton = nullptr;
+    QPushButton* m_aiButton = nullptr;
 
     std::vector<CleanupRule> m_rules;
     std::vector<ProjectArtifactRule> m_projectArtifacts;

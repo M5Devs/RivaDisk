@@ -1,10 +1,10 @@
 # RivaDisk Architecture
 
-> **Status: Milestone 3 (interactive analysis UI).** This document records what
-> MangoDisk does, how RivaDisk reproduces those features in C/C++ and Qt6, and
-> what is intentionally still a stub. RivaDisk is licensed GPL-3.0-or-later,
-> the same license as its upstream inspiration, so rule data and design ideas
-> can be shared without a license conflict.
+> **Status: Milestone 6 (AI explainer, history, maintenance, CI/packaging).**
+> This document records what MangoDisk does, how RivaDisk reproduces those
+> features in C/C++ and Qt6, and what is intentionally still a stub. RivaDisk is
+> licensed GPL-3.0-or-later, the same license as its upstream inspiration, so
+> rule data and design ideas can be shared without a license conflict.
 
 ---
 
@@ -179,11 +179,13 @@ with the coverage notice below the chart.
 * Rule data stays declarative TOML so adding a cache target needs no rebuild.
 * Same GPL-3.0-or-later license, with credit to MangoDisk.
 
-**Non-goals after M5**
+**Non-goals after M6**
 
 * Package-manager uninstallation is still driven by the native package tool,
   not reimplemented; RivaDisk inventories apps and scans leftovers safely.
-* No elevated helper, tray/floating monitor, AI explanations or localization yet.
+* No elevated helper, tray/floating monitor, live system monitor or localization
+  yet. The optional AI explainer is deliberately narrow: metadata-only questions,
+  no chat history and no file-content upload.
 
 ### 2.2 Layer diagram
 
@@ -191,7 +193,8 @@ with the coverage notice below the chart.
 ┌──────────────────────────── ui/ (Qt6 Widgets) ────────────────────────────┐
 │ MainWindow · Sidebar · AnalysisPage · TreemapView · SunburstView ·         │
 │ LargeFilesPage · DuplicatesPage · UninstallerPage · StartupPage ·          │
-│ PrivacyPage · ScanStore · PlaceholderPage                                  │
+│ PrivacyPage · HistoryPage · MaintenancePage · AboutPage · ScanStore        │
+│ AiExplainer · AiExplainDialog (optional, metadata-only)                     │
 │                 ▲ interfaces only                    │ createPlatformFactory
 └─────────────────┼────────────────────────────────────┼────────────────────┘
 ┌─────────────────┴───── core/ (Qt-free, C++20) ───────┴────────────────────┐
@@ -200,7 +203,7 @@ with the coverage notice below the chart.
 │ SunburstLayout · ScanExport · IDiskScanner · ICleanupEngine ·              │
 │ IDuplicateFinder · ProjectArtifactScanner · IAppManager ·                  │
 │ IStartupManager · IPrivacyCleaner · ITrashService · ISystemUtils ·         │
-│ IPlatformFactory                                                          │
+│ IPlatformFactory · HistoryLog (JSONL action history)                      │
 └─────────────────▲────────────────────────────────────▲────────────────────┘
    ┌───────────────────────┐  ┌───────────────────────┐  ┌───────────────────────┐
    │ platform/unix/linux   │  │ platform/unix/macos   │  │ platform/windows      │
@@ -231,6 +234,9 @@ covers Android).
 | Uninstaller / application inventory | M5 ✅ | `IAppManager`, `InstalledApp`, `AppLeftover` | XDG `.desktop`, macOS bundles, registry uninstall keys |
 | Startup items | M5 ✅ | `IStartupManager`, `StartupEntry` | XDG/systemd, registry Run, LaunchAgents |
 | Privacy cleanup | M5 ✅ | `IPrivacyCleaner`, `PrivacyTypes` | browser profile/config roots and recent-file stores |
+| Optional AI explanations | M6 ✅ | `ui/AiExplainer`, pure metadata/request/response helpers | OpenAI-compatible HTTP(S) endpoint via Qt6::Network |
+| Action history | M6 ✅ | `HistoryLog` (append-only JSONL) | application data directory |
+| Maintenance / system info | M6 ✅ | `ISystemUtils`, `ITrashService::location()` | open Trash/app data/rules; refresh mounts; export diagnostics |
 | History comparison | M7 | `IHistoryStore` | — |
 | Live monitoring | later | `ISystemMonitor` | per-OS counters |
 
@@ -310,7 +316,7 @@ Safety invariants are enforced in the engine, not the UI:
 4. Smart selection supports newest, oldest and shortest-path keep strategies and
    always leaves at least one copy in each group.
 
-### 2.8 UI composition (M5)
+### 2.8 UI composition (M6)
 
 ```text
 QMainWindow
@@ -318,7 +324,7 @@ QMainWindow
 │   ├── brand block        "RivaDisk" + version
 │   ├── group Storage      Space Analysis · Deep Cleanup · Large Files · Duplicate Files
 │   ├── group Privacy      Privacy Cleanup
-│   ├── group System       Uninstaller · Startup Items · Optimization · Maintenance
+│   ├── group System       Uninstaller · Startup Items · Maintenance
 │   └── footer             History · Settings
 ├── QStackedWidget
 │   ├── AnalysisPage        scope + history/export + folder tree + chart stack
@@ -328,8 +334,9 @@ QMainWindow
 │   ├── StartupPage         reversible per-user startup toggles
 │   ├── PrivacyPage         category selection, close-browser warning, Trash
 │   ├── LargeFilesPage      Top-N table, category/min-size/search filters
-│   ├── PlaceholderPages    planned-feature notes per milestone
-│   └── AboutPage           backend identity, capabilities, license credit
+│   ├── HistoryPage         JSONL action history, refresh/clear, open log folder
+│   ├── MaintenancePage     volumes, paths, elevation, trash, export diagnostics
+│   └── AboutPage           AI settings, backend identity, rules, GPLv3 viewer
 └── QStatusBar              backend id · privilege level · GPLv3
 ```
 
@@ -355,6 +362,36 @@ shows each rule's verification evidence. The default action is Move to Trash;
 permanent deletion is gated by a typed `DELETE` confirmation and every execution
 is re-validated against the same safety guards in core. `ISystemUtils::openInFileManager()` reveals a file or folder
 through `xdg-open` (Linux), `open`/`-R` (macOS), or `ShellExecuteW` (Windows).
+
+M6 removes the last visible placeholders. `HistoryPage` owns a `HistoryLog`
+backed by `applicationDataDirectory()/history.jsonl`; the analysis page records
+successful, failed and cancelled scans, the cleanup page records dry runs and
+executions, and maintenance actions append their own entries. The maintenance
+page reads real `ISystemUtils::volumes()` and `ITrashService::location()` data;
+its buttons are limited to opening known local folders, refreshing mounts and
+exporting a diagnostics text file, each recorded in history. Settings exposes the
+AI configuration, rules directory, capabilities, upstream provenance and the
+GPLv3 text loaded from `LICENSE`.
+
+### 2.8.1 Optional AI explainer (M6)
+
+`ui/AiExplainer` is Qt-only and never enters `core/` or `platform/`. Its pure
+functions are unit-tested offline:
+
+* `aiMetadata()` emits only the basename, type, size, file count, rule id,
+  category, risk and source. It never emits the full path or file contents.
+* `aiRequestBody()` wraps that object in a two-message OpenAI-compatible chat
+  request with `stream=false`.
+* `aiParseResponse()` accepts `choices[0].message.content`,
+  `choices[0].text` and `output_text`, and maps HTTP/error JSON into a safe
+  failure.
+* `AiExplainer` owns one `QNetworkAccessManager`; it applies a 45 s transfer
+  timeout and an `Authorization: Bearer` header only when a key is configured.
+  Settings are local `QSettings` values and the feature is disabled by default.
+
+The "Explain with AI" action is available for Space Analysis selections, Large
+Files context menus and measured cleanup rules. The dialog displays the exact
+metadata sent, so the privacy boundary is visible before a request.
 
 Theming is a single Qt style sheet (`ui/Theme.cpp`) with the neutral dark
 palette and card-style panels MangoDisk uses; no external assets are required.
@@ -437,14 +474,15 @@ accounting, symlink/reparse omission, and cooperative cancellation.
 | Startup manager | XDG autostart + systemd user units | Run/RunOnce + Startup folders (HKCU writable) | LaunchAgents/LaunchDaemons (user agents writable) |
 | Privacy cleaner | Chromium/Firefox profiles, caches, history, cookies, recent files | Chromium/Firefox profiles + Windows Recent | Chromium/Firefox + shared-file lists |
 
-Verification in this repository's Linux environment: 19 CTest suites cover the
+Verification in this repository's Linux environment: 21 CTest suites cover the
 scan engine, visualizations, cleanup path, duplicate pipeline, project-artifact
-scanner, Linux app/startup services, privacy cleaner, all four M5 pages, the full
+scanner, Linux app/startup services, privacy cleaner, AI request/response
+serialization, JSONL history round-trips, all M5 and M6 pages, the full
 291-document rule catalog, matcher/applicability evaluation, dry-run/trash/
 permanent execution, protected-root rejection and valid `.trashinfo` output.
 The suite also runs under headless Xvfb. Windows sources are cross-checked with
-`x86_64-w64-mingw32-g++ -fsyntax-only`; macOS sources cannot be compiled without
-an Apple SDK and remain CI-gated by the `APPLE` branch.
+`x86_64-w64-mingw32-g++ -D_WIN32_WINNT=0x0601 -fsyntax-only`; the CI macOS job is
+the first real AppleClang build of `platform/unix/macos/`.
 
 ### 2.11 Milestones
 
@@ -455,8 +493,8 @@ an Apple SDK and remain CI-gated by the `APPLE` branch.
 | **M3 ✅** | File categories, bounded Top-N large files, squarified treemap, interactive treemap/sunburst with breadcrumb drill-down, large-files table, in-session history, JSON/Markdown export, file-manager reveal. |
 | **M4 ✅** | MangoDisk Schema v3 + project-artifact import with GPLv3 provenance, strict Qt-free TOML loader, applicability/matcher evaluator, protected-root guards, dry-run measurement, FreeDesktop/Recycle Bin/`~/.Trash` execution, explicit permanent deletion, post-cleanup verification and the cleanup UI. |
 | **M5 ✅** | Content-based duplicate finder + smart selection, project-artifact scanning, app inventory/leftovers, startup manager, privacy cleaner and their Qt pages. |
-| M6 | Elevated helper, deeper package-manager uninstall integration, settings/optimization catalogue. |
-| M7 | History/compare, localization, packaging (AppImage/DEB, MSI), CLI. |
+| **M6 ✅** | Optional metadata-only AI explainer with offline-tested JSON, JSONL history, Maintenance/System Info + safe triggers, Settings/About with GPLv3 viewer, install/CPack and 3-runner CI. |
+| M7 | History/compare, localization, elevated helper, deeper package-manager uninstall, AppImage/MSI polish, CLI. |
 
 ### 2.12 Build and layout
 

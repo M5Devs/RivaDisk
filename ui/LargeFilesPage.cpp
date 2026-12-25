@@ -8,6 +8,7 @@
 #include <QClipboard>
 #include <QComboBox>
 #include <QDateTime>
+#include <QFileInfo>
 #include <QFrame>
 #include <QHBoxLayout>
 #include <QHeaderView>
@@ -118,6 +119,10 @@ LargeFilesPage::LargeFilesPage(ISystemUtils* systemUtils, ScanStore* store, QWid
     m_scanNow = new QPushButton(tr("Scan now"));
     m_scanNow->setObjectName(QStringLiteral("ghostButton"));
     filterLayout->addWidget(m_scanNow);
+    m_explain = new QPushButton(tr("Explain with AI"));
+    m_explain->setObjectName(QStringLiteral("ghostButton"));
+    m_explain->setEnabled(false);
+    filterLayout->addWidget(m_explain);
     layout->addWidget(filterCard);
 
     m_status = new QLabel(tr("No scan yet. Run Space Analysis, or scan now."));
@@ -161,6 +166,10 @@ LargeFilesPage::LargeFilesPage(ISystemUtils* systemUtils, ScanStore* store, QWid
             [this](int, int) { openSelected(); });
     connect(m_table, &QTableWidget::customContextMenuRequested, this,
             &LargeFilesPage::showContextMenu);
+    connect(m_table, &QTableWidget::itemSelectionChanged, this, [this] {
+        if (m_explain != nullptr) m_explain->setEnabled(m_table->currentRow() >= 0);
+    });
+    connect(m_explain, &QPushButton::clicked, this, &LargeFilesPage::explainSelected);
 
     rebuild();
 }
@@ -172,11 +181,13 @@ void LargeFilesPage::rebuild() {
     const auto& result = m_store->result();
     if (!result) {
         m_table->setRowCount(0);
+        if (m_explain != nullptr) m_explain->setEnabled(false);
         m_status->setText(tr("No scan yet. Run Space Analysis, or scan now."));
         return;
     }
     if (!result->error.empty()) {
         m_table->setRowCount(0);
+        if (m_explain != nullptr) m_explain->setEnabled(false);
         m_status->setText(tr("Latest scan failed: %1 — %2")
                               .arg(QString::fromStdString(result->error.code),
                                    QString::fromStdString(result->error.message)));
@@ -231,6 +242,7 @@ void LargeFilesPage::rebuild() {
     }
     m_table->setSortingEnabled(true);
     m_table->sortItems(2, Qt::DescendingOrder);
+    if (m_explain != nullptr) m_explain->setEnabled(m_table->currentRow() >= 0);
     m_table->horizontalHeader()->setSortIndicator(2, Qt::DescendingOrder);
 
     const QString scope = fromPath(result->root);
@@ -286,12 +298,35 @@ void LargeFilesPage::showContextMenu(const QPoint& position) {
     QMenu menu(this);
     QAction* openAction = menu.addAction(tr("Open in File Manager"));
     QAction* copyAction = menu.addAction(tr("Copy Path"));
+    QAction* explainAction = menu.addAction(tr("Explain with AI"));
     QAction* chosen = menu.exec(m_table->viewport()->mapToGlobal(position));
     if (chosen == openAction) {
         openSelected();
     } else if (chosen == copyAction) {
         copySelectedPath();
+    } else if (chosen == explainAction) {
+        explainSelected();
     }
+}
+
+void LargeFilesPage::explainSelected() {
+    const int row = m_table->currentRow();
+    if (row < 0) return;
+    const QString path = selectedPath();
+    if (path.isEmpty()) return;
+    AiExplainContext context;
+    context.path = path;
+    context.name = QFileInfo(path).fileName();
+    context.directory = false;
+    if (const QTableWidgetItem* size = m_table->item(row, 2); size != nullptr) {
+        context.bytes = size->data(Qt::UserRole).toULongLong();
+    }
+    context.files = 1;
+    if (const QTableWidgetItem* category = m_table->item(row, 1); category != nullptr) {
+        context.category = category->text();
+    }
+    context.source = QStringLiteral("large-files");
+    emit explainRequested(context);
 }
 
 }  // namespace rivadisk::ui

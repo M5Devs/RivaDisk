@@ -11,15 +11,20 @@
 #include <utility>
 
 #include "core/ApplicationInfo.hpp"
+#include "core/HistoryLog.hpp"
+#include "core/Paths.hpp"
 #include "ui/AboutPage.hpp"
+#include "ui/AiExplainDialog.hpp"
+#include "ui/AiExplainer.hpp"
 #include "ui/AnalysisPage.hpp"
 #include "ui/CleanupPage.hpp"
 #include "ui/DuplicatesPage.hpp"
+#include "ui/HistoryPage.hpp"
 #include "ui/LargeFilesPage.hpp"
+#include "ui/MaintenancePage.hpp"
 #include "ui/PrivacyPage.hpp"
 #include "ui/StartupPage.hpp"
 #include "ui/UninstallerPage.hpp"
-#include "ui/PlaceholderPage.hpp"
 #include "ui/ScanStore.hpp"
 #include "ui/Sidebar.hpp"
 
@@ -28,11 +33,6 @@ namespace {
 
 QString utf8(std::string_view text) {
     return QString::fromUtf8(text.data(), static_cast<int>(text.size()));
-}
-
-QWidget* makePage(QWidget* parent, const QString& title, const QString& subtitle,
-                  const QString& milestone, const QStringList& items) {
-    return new PlaceholderPage(title, subtitle, milestone, items, parent);
 }
 
 }  // namespace
@@ -52,6 +52,8 @@ MainWindow::MainWindow(std::unique_ptr<IPlatformFactory> factory, QWidget* paren
     m_appManager = m_factory->createAppManager();
     m_startupManager = m_factory->createStartupManager();
     m_privacyCleaner = m_factory->createPrivacyCleaner();
+    m_aiExplainer = std::make_unique<AiExplainer>(this);
+    m_historyLog = std::make_unique<HistoryLog>(applicationDataDirectory() / "history.jsonl");
     m_scanStore = new ScanStore(this);
 
     auto* central = new QWidget(this);
@@ -94,9 +96,13 @@ MainWindow::~MainWindow() {
 
 void MainWindow::buildPages() {
     m_analysisPage = new AnalysisPage(m_scanner.get(), m_systemUtils.get(), m_scanStore, m_stack);
+    m_analysisPage->setHistoryLog(m_historyLog.get());
+    connect(m_analysisPage, &AnalysisPage::explainRequested, this, &MainWindow::showExplanation);
     m_pageIndex.insert(QStringLiteral("analysis"), m_stack->addWidget(m_analysisPage));
 
     m_cleanupPage = new CleanupPage(m_cleanup.get(), m_systemUtils.get(), m_stack);
+    m_cleanupPage->setHistoryLog(m_historyLog.get());
+    connect(m_cleanupPage, &CleanupPage::explainRequested, this, &MainWindow::showExplanation);
     m_pageIndex.insert(QStringLiteral("cleanup"), m_stack->addWidget(m_cleanupPage));
 
     auto* largeFiles = new LargeFilesPage(m_systemUtils.get(), m_scanStore, m_stack);
@@ -106,6 +112,7 @@ void MainWindow::buildPages() {
             m_analysisPage->startScan();
         }
     });
+    connect(largeFiles, &LargeFilesPage::explainRequested, this, &MainWindow::showExplanation);
     m_pageIndex.insert(QStringLiteral("large-files"), m_stack->addWidget(largeFiles));
 
     m_duplicatesPage = new DuplicatesPage(m_duplicates.get(), m_systemUtils.get(),
@@ -122,33 +129,17 @@ void MainWindow::buildPages() {
     m_startupPage = new StartupPage(m_startupManager.get(), m_stack);
     m_pageIndex.insert(QStringLiteral("startup"), m_stack->addWidget(m_startupPage));
 
-    m_pageIndex.insert(
-        QStringLiteral("optimize"),
-        m_stack->addWidget(makePage(
-            m_stack, tr("Optimization"),
-            tr("Adjust system settings for speed, privacy or preferences."), tr("M5"),
-            {tr("Reversible setting changes with a recorded previous value."),
-             tr("Platform-specific catalogue, never a blind command runner.")})));
+    m_maintenancePage = new MaintenancePage(m_systemUtils.get(), m_trash.get(),
+                                              m_historyLog.get(), m_stack);
+    m_pageIndex.insert(QStringLiteral("maintenance"), m_stack->addWidget(m_maintenancePage));
 
-    m_pageIndex.insert(
-        QStringLiteral("maintenance"),
-        m_stack->addWidget(makePage(
-            m_stack, tr("Maintenance"), tr("Guided repairs for common problems."), tr("M6"),
-            {tr("Cache/database/index rebuild tasks exposed as explicit steps."),
-             tr("Each step reports what it changed and how to undo it.")})));
-
-    m_pageIndex.insert(
-        QStringLiteral("history"),
-        m_stack->addWidget(makePage(
-            m_stack, tr("History"),
-            tr("Every cleanup and system change, with released bytes and failures."), tr("M6"),
-            {tr("Append-only JSON history under the application data directory."),
-             tr("Failure entries keep the path, stage and native error."),
-             tr("Compare two scans to see what grew or shrank.")})));
+    m_historyPage = new HistoryPage(m_historyLog.get(), m_systemUtils.get(), m_stack);
+    m_pageIndex.insert(QStringLiteral("history"), m_stack->addWidget(m_historyPage));
 
     m_pageIndex.insert(
         QStringLiteral("settings"),
-        m_stack->addWidget(new AboutPage(m_factory.get(), m_systemUtils.get(), m_stack)));
+        m_stack->addWidget(
+            new AboutPage(m_factory.get(), m_systemUtils.get(), m_stack, m_aiExplainer.get())));
 }
 
 void MainWindow::showPage(const QString& pageId) {
@@ -156,8 +147,18 @@ void MainWindow::showPage(const QString& pageId) {
     if (it == m_pageIndex.constEnd()) {
         return;
     }
+    if (pageId == QStringLiteral("history") && m_historyPage != nullptr) {
+        m_historyPage->refresh();
+    } else if (pageId == QStringLiteral("maintenance") && m_maintenancePage != nullptr) {
+        m_maintenancePage->refresh();
+    }
     m_stack->setCurrentIndex(it.value());
     m_sidebar->setCurrentPage(pageId);
+}
+
+void MainWindow::showExplanation(const AiExplainContext& context) {
+    AiExplainDialog dialog(m_aiExplainer.get(), context, this);
+    dialog.exec();
 }
 
 }  // namespace rivadisk::ui

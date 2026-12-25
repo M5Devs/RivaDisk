@@ -15,6 +15,7 @@ public:
     explicit MacOSTrashService(std::filesystem::path trashRoot = {});
 
     [[nodiscard]] bool isAvailable() const noexcept override;
+    [[nodiscard]] std::filesystem::path location() const override { return m_trashRoot; }
     bool moveToTrash(const std::filesystem::path& path, std::string* error = nullptr) override;
 
 private:

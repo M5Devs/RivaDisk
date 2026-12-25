@@ -59,7 +59,6 @@ Sidebar::Sidebar(QWidget* parent) : QFrame(parent) {
     addGroup(tr("SYSTEM"), {
         {QStringLiteral("uninstall"), tr("Uninstaller"), QStringLiteral("✕")},
         {QStringLiteral("startup"), tr("Startup Items"), QStringLiteral("↑")},
-        {QStringLiteral("optimize"), tr("Optimization"), QStringLiteral("⚙")},
         {QStringLiteral("maintenance"), tr("Maintenance"), QStringLiteral("+")},
     });
 

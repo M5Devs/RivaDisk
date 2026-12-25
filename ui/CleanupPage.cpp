@@ -9,6 +9,7 @@
 #include <QHBoxLayout>
 #include <QHeaderView>
 #include <QFileDialog>
+#include <QFileInfo>
 #include <QInputDialog>
 #include <QLabel>
 #include <QDir>
@@ -25,6 +26,7 @@
 #include <utility>
 
 #include "core/Formatting.hpp"
+#include "core/HistoryLog.hpp"
 #include "core/ISystemUtils.hpp"
 
 namespace rivadisk::ui {
@@ -220,6 +222,9 @@ CleanupPage::CleanupPage(ICleanupEngine* engine, ISystemUtils* systemUtils, QWid
     m_details->setAlignment(Qt::AlignTop | Qt::AlignLeft);
     m_details->setTextFormat(Qt::RichText);
     detailsLayout->addWidget(m_details, 1);
+    m_aiButton = new QPushButton(tr("Explain with AI"));
+    m_aiButton->setObjectName(QStringLiteral("ghostButton"));
+    detailsLayout->addWidget(m_aiButton);
     splitter->addWidget(detailsCard);
     splitter->setStretchFactor(0, 3);
     splitter->setStretchFactor(1, 2);
@@ -249,6 +254,7 @@ CleanupPage::CleanupPage(ICleanupEngine* engine, ISystemUtils* systemUtils, QWid
     connect(m_trashButton, &QPushButton::clicked, this, &CleanupPage::moveToTrash);
     connect(m_deleteButton, &QPushButton::clicked, this, &CleanupPage::deletePermanently);
     connect(m_cancelButton, &QPushButton::clicked, this, &CleanupPage::cancel);
+    connect(m_aiButton, &QPushButton::clicked, this, &CleanupPage::explainCurrent);
     connect(m_filter, &QComboBox::currentIndexChanged, this, &CleanupPage::onFilterChanged);
     connect(m_tree, &QTreeWidget::itemChanged, this, &CleanupPage::onSelectionChanged);
     connect(m_tree, &QTreeWidget::currentItemChanged, this, &CleanupPage::onCurrentItemChanged);
@@ -349,6 +355,20 @@ void CleanupPage::onProjectFinished() {
                           .arg(result.projects.size())
                           .arg(result.items.size())
                           .arg(qbytes(result.totalBytes)));
+    if (m_history != nullptr) {
+        HistoryEntry entry;
+        entry.action = HistoryAction::Scan;
+        entry.title = "Project artifact scan";
+        entry.detail = QStringLiteral("%1 projects, %2 artifact roots")
+                           .arg(result.projects.size())
+                           .arg(result.items.size())
+                           .toStdString();
+        entry.path = m_workspace->text().toStdString();
+        entry.bytes = result.totalBytes;
+        entry.files = result.totalFiles;
+        entry.ok = result.ok;
+        (void)m_history->append(entry);
+    }
     emit scanFinished(true);
 }
 
@@ -417,6 +437,7 @@ void CleanupPage::setBusy(bool busy) {
     if (m_workspaceButton != nullptr) m_workspaceButton->setEnabled(!busy && !m_projectBusy);
     if (m_workspace != nullptr) m_workspace->setEnabled(!busy && !m_projectBusy);
     m_filter->setEnabled(!busy);
+    if (m_aiButton != nullptr) m_aiButton->setEnabled(!busy && m_tree->currentItem() != nullptr);
     m_safeButton->setEnabled(!busy);
     m_clearButton->setEnabled(!busy);
     m_cancelButton->setVisible(busy);
@@ -496,13 +517,16 @@ void CleanupPage::onCurrentItemChanged() {
     QTreeWidgetItem* row = m_tree->currentItem();
     if (row == nullptr) {
         showDetails(nullptr);
+        if (m_aiButton != nullptr) m_aiButton->setEnabled(false);
         return;
     }
     const auto index = m_itemByRow.constFind(row);
     if (index == m_itemByRow.constEnd() || index.value() >= m_scan.items.size()) {
         showDetails(nullptr);
+        if (m_aiButton != nullptr) m_aiButton->setEnabled(false);
         return;
     }
+    if (m_aiButton != nullptr) m_aiButton->setEnabled(!m_busy);
     showDetails(&m_scan.items[index.value()]);
 }
 
@@ -620,6 +644,21 @@ void CleanupPage::deletePermanently() {
 void CleanupPage::onExecuteFinished() {
     const CleanupOutcome outcome = m_executeWatcher.result();
     setBusy(false);
+    if (m_history != nullptr) {
+        HistoryEntry entry;
+        entry.action = HistoryAction::Cleanup;
+        entry.title = outcome.dryRun ? "Deep cleanup dry run" : "Deep cleanup";
+        entry.detail = QStringLiteral("%1 files, %2 directories%3")
+                           .arg(outcome.removedFiles)
+                           .arg(outcome.removedDirectories)
+                           .arg(outcome.ok ? QString() : QStringLiteral(", with failures"))
+                           .toStdString();
+        entry.bytes = outcome.releasedBytes;
+        entry.files = outcome.removedFiles;
+        entry.ok = outcome.ok;
+        entry.dryRun = outcome.dryRun;
+        (void)m_history->append(entry);
+    }
     showOutcome(outcome);
     if (!outcome.dryRun) startScan();
 }
@@ -672,6 +711,25 @@ void CleanupPage::openCurrentRoot() {
 
 void CleanupPage::cancel() {
     if (m_engine != nullptr) m_engine->requestCancel();
+}
+
+void CleanupPage::explainCurrent() {
+    QTreeWidgetItem* row = m_tree->currentItem();
+    if (row == nullptr) return;
+    const auto index = m_itemByRow.constFind(row);
+    if (index == m_itemByRow.constEnd() || index.value() >= m_scan.items.size()) return;
+    const CleanupItem& item = m_scan.items[index.value()];
+    AiExplainContext context;
+    context.path = QString::fromStdString(item.root.string());
+    context.name = QFileInfo(context.path).fileName();
+    context.directory = true;
+    context.bytes = item.bytes;
+    context.files = item.fileCount;
+    context.ruleId = QString::fromStdString(item.rule.id);
+    context.category = categoryName(item.category);
+    context.risk = riskName(item.risk);
+    context.source = QStringLiteral("cleanup-rule");
+    emit explainRequested(context);
 }
 
 }  // namespace rivadisk::ui

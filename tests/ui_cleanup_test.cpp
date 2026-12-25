@@ -171,6 +171,9 @@ int main(int argc, char** argv) {
             {"Uninstaller", "/tmp/rivadisk-m5-uninstaller.png"},
             {"Startup Items", "/tmp/rivadisk-m5-startup.png"},
             {"Privacy Cleanup", "/tmp/rivadisk-m5-privacy.png"},
+            {"History", "/tmp/rivadisk-m6-history.png"},
+            {"Maintenance", "/tmp/rivadisk-m6-maintenance.png"},
+            {"Settings", "/tmp/rivadisk-m6-settings.png"},
         };
         for (const auto& pageEntry : pages) {
             bool opened = false;

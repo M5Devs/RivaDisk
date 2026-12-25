@@ -18,7 +18,9 @@ if(NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYPES)
     set(CMAKE_BUILD_TYPE RelWithDebInfo CACHE STRING "Build type" FORCE)
 endif()
 
-find_package(Qt6 6.4 REQUIRED COMPONENTS Core Gui Widgets Concurrent)
+include(GNUInstallDirs)
+
+find_package(Qt6 6.4 REQUIRED COMPONENTS Core Gui Widgets Concurrent Network)
 
 function(rivadisk_set_warnings target)
     if(MSVC)
@@ -38,6 +40,7 @@ add_library(rivadisk_core STATIC
     core/FileNode.cpp
     core/FileCategories.cpp
     core/Formatting.cpp
+    core/HistoryLog.cpp
     core/LargeFiles.cpp
     core/Paths.cpp
     core/PrivacyCleaner.cpp
@@ -56,6 +59,7 @@ target_compile_features(rivadisk_core PUBLIC cxx_std_20)
 file(TO_CMAKE_PATH "${CMAKE_CURRENT_SOURCE_DIR}/rules" RIVADISK_RULES_DIR_PATH)
 target_compile_definitions(rivadisk_core PUBLIC
     RIVADISK_RULES_DIR="${RIVADISK_RULES_DIR_PATH}"
+    RIVADISK_INSTALL_RULES_DIR="${CMAKE_INSTALL_FULL_DATADIR}/rivadisk/rules"
     RIVADISK_VERSION="${PROJECT_VERSION}")
 
 rivadisk_set_warnings(rivadisk_core)
@@ -114,7 +118,11 @@ add_library(rivadisk_ui STATIC
     ui/DuplicatesPage.cpp
     ui/LargeFilesPage.cpp
     ui/AnalysisPage.cpp
+    ui/AiExplainDialog.cpp
+    ui/AiExplainer.cpp
     ui/AboutPage.cpp
+    ui/HistoryPage.cpp
+    ui/MaintenancePage.cpp
     ui/MainWindow.cpp
     ui/PrivacyPage.cpp
     ui/StartupPage.cpp
@@ -126,7 +134,8 @@ target_link_libraries(rivadisk_ui PUBLIC
     Qt6::Core
     Qt6::Gui
     Qt6::Widgets
-    Qt6::Concurrent)
+    Qt6::Concurrent
+    Qt6::Network)
 rivadisk_set_warnings(rivadisk_ui)
 
 qt_add_executable(rivadisk WIN32 MACOSX_BUNDLE ui/main.cpp)
@@ -166,6 +175,17 @@ if(BUILD_TESTING)
     target_link_libraries(rivadisk_scan_export_tests PRIVATE rivadisk_core)
     rivadisk_set_warnings(rivadisk_scan_export_tests)
     add_test(NAME scan_export COMMAND rivadisk_scan_export_tests)
+
+    add_executable(rivadisk_history_log_tests tests/history_log_test.cpp)
+    target_link_libraries(rivadisk_history_log_tests PRIVATE rivadisk_core)
+    rivadisk_set_warnings(rivadisk_history_log_tests)
+    add_test(NAME history_log COMMAND rivadisk_history_log_tests)
+
+    add_executable(rivadisk_ai_explainer_tests tests/ai_explainer_test.cpp)
+    target_link_libraries(rivadisk_ai_explainer_tests PRIVATE rivadisk_ui)
+    rivadisk_set_warnings(rivadisk_ai_explainer_tests)
+    add_test(NAME ai_explainer COMMAND rivadisk_ai_explainer_tests)
+    set_tests_properties(ai_explainer PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 
     add_executable(rivadisk_duplicate_finder_tests tests/duplicate_finder_test.cpp)
     target_link_libraries(rivadisk_duplicate_finder_tests PRIVATE rivadisk_core)
@@ -255,11 +275,32 @@ target_link_libraries(rivadisk_scan_bench PRIVATE rivadisk_platform)
 rivadisk_set_warnings(rivadisk_scan_bench)
 
 # ---------------------------------------------------------------------------
-# Install
+# Install and packaging
 # ---------------------------------------------------------------------------
-include(GNUInstallDirs)
 install(TARGETS rivadisk
     RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR}
-    BUNDLE DESTINATION .)
+    BUNDLE DESTINATION .
+    ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR})
 install(DIRECTORY rules/ DESTINATION ${CMAKE_INSTALL_DATADIR}/rivadisk/rules)
-install(FILES LICENSE README.md ARCHITECTURE.md DESTINATION ${CMAKE_INSTALL_DOCDIR})
+install(FILES LICENSE README.md ARCHITECTURE.md
+    DESTINATION ${CMAKE_INSTALL_DATAROOTDIR}/doc/rivadisk)
+install(FILES LICENSE
+    DESTINATION ${CMAKE_INSTALL_DATADIR}/licenses/rivadisk)
+
+set(CPACK_PACKAGE_NAME "RivaDisk")
+set(CPACK_PACKAGE_VENDOR "RivaDisk Project")
+set(CPACK_PACKAGE_CONTACT "RivaDisk contributors")
+set(CPACK_PACKAGE_VERSION ${PROJECT_VERSION})
+set(CPACK_PACKAGE_DESCRIPTION_SUMMARY "Native Qt6 disk analyzer and deep cleaner")
+set(CPACK_PACKAGE_HOMEPAGE_URL "https://github.com/M5Devs/RivaDisk")
+set(CPACK_RESOURCE_FILE_LICENSE "${CMAKE_CURRENT_SOURCE_DIR}/LICENSE")
+set(CPACK_PACKAGE_INSTALL_DIRECTORY "RivaDisk")
+set(CPACK_PACKAGE_EXECUTABLES "rivadisk;RivaDisk")
+if(WIN32)
+    set(CPACK_GENERATOR "ZIP;NSIS")
+elseif(APPLE)
+    set(CPACK_GENERATOR "DragNDrop;TGZ")
+else()
+    set(CPACK_GENERATOR "TGZ;DEB")
+endif()
+include(CPack)

@@ -5,6 +5,8 @@
 
 #include <QWidget>
 
+#include "ui/AiExplainer.hpp"
+
 class QComboBox;
 class QLabel;
 class QPoint;
@@ -29,12 +31,14 @@ public:
 
 signals:
     void scanRequested();
+    void explainRequested(const rivadisk::ui::AiExplainContext& context);
 
 private slots:
     void rebuild();
     void openSelected();
     void copySelectedPath();
     void showContextMenu(const QPoint& position);
+    void explainSelected();
 
 private:
     void fillTable();
@@ -49,6 +53,7 @@ private:
     QTableWidget* m_table = nullptr;
     QLabel* m_status = nullptr;
     QPushButton* m_scanNow = nullptr;
+    QPushButton* m_explain = nullptr;
 };
 
 }  // namespace rivadisk::ui
