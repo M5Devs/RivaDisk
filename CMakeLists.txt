@@ -32,16 +32,22 @@ endfunction()
 # core/ — OS-agnostic contracts and value types. No Qt, no OS headers.
 # ---------------------------------------------------------------------------
 add_library(rivadisk_core STATIC
+    core/CleanupEngine.cpp
+    core/CleanupSafety.cpp
     core/FileNode.cpp
     core/FileCategories.cpp
     core/Formatting.cpp
     core/LargeFiles.cpp
     core/Paths.cpp
+    core/RuleEvaluator.cpp
+    core/RuleLoader.cpp
     core/ScanExport.cpp
     core/SunburstLayout.cpp
     core/TreemapLayout.cpp)
 
-target_include_directories(rivadisk_core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
+target_include_directories(rivadisk_core PUBLIC
+    ${CMAKE_CURRENT_SOURCE_DIR}
+    ${CMAKE_CURRENT_SOURCE_DIR}/third_party)
 target_compile_features(rivadisk_core PUBLIC cxx_std_20)
 
 file(TO_CMAKE_PATH "${CMAKE_CURRENT_SOURCE_DIR}/rules" RIVADISK_RULES_DIR_PATH)
@@ -101,6 +107,7 @@ add_library(rivadisk_ui STATIC
     ui/PlaceholderPage.cpp
     ui/TreemapView.cpp
     ui/SunburstView.cpp
+    ui/CleanupPage.cpp
     ui/LargeFilesPage.cpp
     ui/AnalysisPage.cpp
     ui/AboutPage.cpp
@@ -153,6 +160,16 @@ if(BUILD_TESTING)
     rivadisk_set_warnings(rivadisk_scan_export_tests)
     add_test(NAME scan_export COMMAND rivadisk_scan_export_tests)
 
+    add_executable(rivadisk_cleanup_rules_tests tests/cleanup_rules_test.cpp)
+    target_link_libraries(rivadisk_cleanup_rules_tests PRIVATE rivadisk_core)
+    rivadisk_set_warnings(rivadisk_cleanup_rules_tests)
+    add_test(NAME cleanup_rules COMMAND rivadisk_cleanup_rules_tests)
+
+    add_executable(rivadisk_cleanup_engine_tests tests/cleanup_engine_test.cpp)
+    target_link_libraries(rivadisk_cleanup_engine_tests PRIVATE rivadisk_core)
+    rivadisk_set_warnings(rivadisk_cleanup_engine_tests)
+    add_test(NAME cleanup_engine COMMAND rivadisk_cleanup_engine_tests)
+
     add_executable(rivadisk_platform_tests tests/platform_integration_test.cpp)
     target_link_libraries(rivadisk_platform_tests PRIVATE rivadisk_platform)
     rivadisk_set_warnings(rivadisk_platform_tests)
@@ -176,6 +193,13 @@ if(BUILD_TESTING)
     set_tests_properties(ui_sunburst PROPERTIES
         ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 
+    add_executable(rivadisk_ui_cleanup_tests tests/ui_cleanup_test.cpp)
+    target_link_libraries(rivadisk_ui_cleanup_tests PRIVATE rivadisk_ui)
+    rivadisk_set_warnings(rivadisk_ui_cleanup_tests)
+    add_test(NAME ui_cleanup COMMAND rivadisk_ui_cleanup_tests)
+    set_tests_properties(ui_cleanup PROPERTIES
+        ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+
     add_executable(rivadisk_ui_scan_tests tests/ui_scan_test.cpp)
     target_link_libraries(rivadisk_ui_scan_tests PRIVATE rivadisk_ui)
     rivadisk_set_warnings(rivadisk_ui_scan_tests)
@@ -188,6 +212,11 @@ if(BUILD_TESTING)
         target_link_libraries(rivadisk_linux_scanner_tests PRIVATE rivadisk_platform)
         rivadisk_set_warnings(rivadisk_linux_scanner_tests)
         add_test(NAME linux_scanner COMMAND rivadisk_linux_scanner_tests)
+
+        add_executable(rivadisk_linux_trash_tests tests/linux_trash_test.cpp)
+        target_link_libraries(rivadisk_linux_trash_tests PRIVATE rivadisk_platform)
+        rivadisk_set_warnings(rivadisk_linux_trash_tests)
+        add_test(NAME linux_trash COMMAND rivadisk_linux_trash_tests)
     endif()
 endif()
 

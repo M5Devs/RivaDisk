@@ -96,14 +96,15 @@ int main() {
     std::unique_ptr<ICleanupEngine> cleanup = factory->createCleanupEngine();
     CHECK(cleanup != nullptr);
     if (cleanup) {
-        CHECK(cleanup->loadRules().empty());
+        CHECK(!cleanup->loadRules().empty());
+        CHECK(!cleanup->loadProjectArtifactRules().empty());
         CleanupRequest request;
         CHECK(request.dryRun);
         const CleanupOutcome outcome = cleanup->execute(request);
-        CHECK(!outcome.ok);
+        CHECK(outcome.ok);
         CHECK(outcome.dryRun);
         CHECK(outcome.releasedBytes == 0);
-        CHECK(outcome.error.code == "E_NOT_IMPLEMENTED");
+        CHECK(outcome.error.empty());
     }
 
     std::unique_ptr<IDuplicateFinder> duplicates = factory->createDuplicateFinder();

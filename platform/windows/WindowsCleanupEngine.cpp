@@ -4,45 +4,36 @@
 
 namespace rivadisk::windows {
 
+WindowsCleanupEngine::WindowsCleanupEngine()
+    : m_systemUtils(std::make_unique<WindowsSystemUtils>()),
+      m_trash(std::make_unique<WindowsTrashService>()),
+      m_engine(std::make_unique<CleanupEngine>(*m_systemUtils, *m_trash,
+                                               RuleLoader::defaultRulesDirectory(), "windows")) {}
+
 std::string_view WindowsCleanupEngine::backendName() const noexcept {
-    return "win32/cleanup";
+    return "win32/cleanup+rules-v3+recycle-bin";
 }
 
 std::vector<CleanupRule> WindowsCleanupEngine::loadRules() const {
-    return {};
+    return m_engine->loadRules();
 }
 
-CleanupScanResult WindowsCleanupEngine::scan(const std::vector<CleanupRule>& /*rules*/,
-                                             const ProgressCallback& progress) {
-    m_cancelled.store(false, std::memory_order_relaxed);
-
-    CleanupScanResult result;
-    result.error = ScanError{"E_NOT_IMPLEMENTED",
-                             "Declarative cleanup scanning is scheduled for Milestone 3"};
-    if (progress) {
-        ScanProgress event;
-        event.phase = ScanPhase::Failed;
-        progress(event);
-    }
-    return result;
+std::vector<ProjectArtifactRule> WindowsCleanupEngine::loadProjectArtifactRules() const {
+    return m_engine->loadProjectArtifactRules();
 }
 
-CleanupOutcome WindowsCleanupEngine::execute(const CleanupRequest& request,
-                                             const ProgressCallback& progress) {
-    CleanupOutcome outcome;
-    outcome.dryRun = request.dryRun;
-    outcome.error = ScanError{"E_NOT_IMPLEMENTED",
-                              "Cleanup execution is scheduled for Milestone 3; nothing was deleted"};
-    if (progress) {
-        ScanProgress event;
-        event.phase = ScanPhase::Failed;
-        progress(event);
-    }
-    return outcome;
+CleanupScanResult WindowsCleanupEngine::scanRules(const std::vector<CleanupRule>& rules,
+                                                  const ProgressCallback& progress) {
+    return m_engine->scanRules(rules, progress);
+}
+
+CleanupOutcome WindowsCleanupEngine::executeCleanup(const CleanupRequest& request,
+                                                    const ProgressCallback& progress) {
+    return m_engine->executeCleanup(request, progress);
 }
 
 void WindowsCleanupEngine::requestCancel() {
-    m_cancelled.store(true, std::memory_order_relaxed);
+    m_engine->requestCancel();
 }
 
 }  // namespace rivadisk::windows

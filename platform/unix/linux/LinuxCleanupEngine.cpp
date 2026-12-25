@@ -4,53 +4,40 @@
 
 namespace rivadisk::linux {
 
+LinuxCleanupEngine::LinuxCleanupEngine()
+    : m_systemUtils(std::make_unique<LinuxSystemUtils>()),
+      m_trash(std::make_unique<LinuxTrashService>()),
+      m_engine(std::make_unique<CleanupEngine>(*m_systemUtils, *m_trash,
+                                               RuleLoader::defaultRulesDirectory(), "linux")) {}
+
 std::string_view LinuxCleanupEngine::backendName() const noexcept {
-    return "unix/cleanup";
+#ifdef __ANDROID__
+    return "android/cleanup+rules-v3+no-trash";
+#else
+    return "linux/cleanup+rules-v3+trash";
+#endif
 }
 
 std::vector<CleanupRule> LinuxCleanupEngine::loadRules() const {
-    // M3 reads rules/linux/**/*.toml through the TOML loader. Returning an
-    // empty set (instead of invented rules) keeps M1 honest.
-    return {};
+    return m_engine->loadRules();
 }
 
-CleanupScanResult LinuxCleanupEngine::scan(const std::vector<CleanupRule>& /*rules*/,
-                                          const ProgressCallback& progress) {
-    m_cancelled.store(false, std::memory_order_relaxed);
-
-    CleanupScanResult result;
-    result.ok = false;
-    result.error = ScanError{
-        "E_NOT_IMPLEMENTED",
-        "Declarative cleanup scanning is scheduled for Milestone 3",
-    };
-    if (progress) {
-        ScanProgress event;
-        event.phase = ScanPhase::Failed;
-        progress(event);
-    }
-    return result;
+std::vector<ProjectArtifactRule> LinuxCleanupEngine::loadProjectArtifactRules() const {
+    return m_engine->loadProjectArtifactRules();
 }
 
-CleanupOutcome LinuxCleanupEngine::execute(const CleanupRequest& request,
-                                          const ProgressCallback& progress) {
-    CleanupOutcome outcome;
-    outcome.dryRun = request.dryRun;
-    outcome.ok = false;
-    outcome.error = ScanError{
-        "E_NOT_IMPLEMENTED",
-        "Cleanup execution is scheduled for Milestone 3; nothing was deleted",
-    };
-    if (progress) {
-        ScanProgress event;
-        event.phase = ScanPhase::Failed;
-        progress(event);
-    }
-    return outcome;
+CleanupScanResult LinuxCleanupEngine::scanRules(const std::vector<CleanupRule>& rules,
+                                                const ProgressCallback& progress) {
+    return m_engine->scanRules(rules, progress);
+}
+
+CleanupOutcome LinuxCleanupEngine::executeCleanup(const CleanupRequest& request,
+                                                  const ProgressCallback& progress) {
+    return m_engine->executeCleanup(request, progress);
 }
 
 void LinuxCleanupEngine::requestCancel() {
-    m_cancelled.store(true, std::memory_order_relaxed);
+    m_engine->requestCancel();
 }
 
 }  // namespace rivadisk::linux

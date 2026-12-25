@@ -10,10 +10,11 @@ deletions) and replaces the Tauri/Rust/WebView stack with a native Qt6 binary
 and direct OS interfaces.
 
 **License:** GPL-3.0-or-later. See [LICENSE](LICENSE).
-**Status:** Milestone 3 — real scanning plus an interactive analysis UI:
-treemap/sunburst drill-down, Top-N large files, category filters, in-session
-history, and JSON/Markdown export. Cleanup, duplicate detection and the
-uninstaller remain stubbed for later milestones.
+**Status:** Milestone 4 — real scanning plus an interactive analysis UI, and a
+working deep-cleanup engine backed by 291 MangoDisk-compatible TOML rules with a
+dry-run measurement, Trash-first deletion, explicit permanent deletion and
+post-cleanup verification. Duplicate detection and the uninstaller remain future
+milestones.
 
 ---
 
@@ -31,18 +32,19 @@ uninstaller remain stubbed for later milestones.
 * **Readable layering.** OS-specific code lives only in `platform/<os>/`; the
   core is Qt-free and testable; the UI sees interfaces only.
 
-## Current state (M3)
+## Current state (M4)
 
 | Area | State |
 | --- | --- |
 | CMake build (C++20 / C17, Qt6 Widgets + Concurrent) | working |
 | `core/` contracts: `FileNode`, `IDiskScanner`, `ICleanupEngine`, `IDuplicateFinder`, `ISystemUtils` | complete, Qt-free |
 | `core/` analysis algorithms: file categories, Top-N large files, squarified treemap, sunburst layout, JSON/Markdown export | complete, Qt-free |
-| `platform/unix/linux/` | parallel `openat`/`getdents64`/`statx` scanner, `fstatat`/`stat64` fallback, Android storage roots; cleanup/duplicates stubbed |
-| `platform/windows/` | NTFS USN fast path + parallel `FindFirstFileExW` walker (Windows 7+); cleanup/duplicates stubbed |
-| `platform/unix/macos/` | `getattrlistbulk` scanner + `getfsstat` volumes, APFS firmlink/dataless awareness (APPLE-only) |
-| `ui/` | sidebar shell, threaded Space Analysis with interactive treemap/sunburst, breadcrumb/zoom, history, export; Large Files table with filters and file-manager reveal |
-| `rules/` | schema documented, one sample rule, loader arrives in M4 |
+| `core/` cleanup: strict Schema v3 TOML loader, applicability/matcher evaluator, safety guards, shared cleanup engine | complete, Qt-free |
+| `platform/unix/linux/` | parallel `openat`/`getdents64`/`statx` scanner, `fstatat`/`stat64` fallback, Android storage roots; FreeDesktop Trash cleanup |
+| `platform/windows/` | NTFS USN fast path + parallel `FindFirstFileExW` walker (Windows 7+); Recycle Bin cleanup |
+| `platform/unix/macos/` | `getattrlistbulk` scanner + `getfsstat` volumes, APFS firmlink/dataless awareness (APPLE-only); `~/.Trash` cleanup |
+| `ui/` | sidebar shell, threaded Space Analysis with interactive treemap/sunburst, breadcrumb/zoom, history, export; Large Files table with filters and file-manager reveal; Deep Cleanup page with category tree, verification details and dry-run/Trash/permanent actions |
+| `rules/` | 291 MangoDisk Schema v3 + project-artifact TOML files with GPLv3 provenance, plus strict loader support |
 
 The Space Analysis page is really wired: it lists the machine's volumes, runs
 `IDiskScanner::scan()` on a `QtConcurrent` worker and publishes progress through
@@ -95,10 +97,13 @@ Run the tests:
 ctest --test-dir build/debug --output-on-failure
 ```
 
-Suite: `core_file_node`, `large_files`, `treemap_layout`, `sunburst_layout`, `scan_export`,
-`platform_backend`, `ui_smoke`, `ui_treemap`, `ui_sunburst`, `ui_scan` (mid-scan
-teardown) and `linux_scanner` (aggregation, hardlinks, symlinks, permissions,
-cancellation, statx/fstatat equivalence).
+Suite: `core_file_node`, `large_files`, `treemap_layout`, `sunburst_layout`,
+`scan_export`, `cleanup_rules` (all 291 documents, strict keys, matcher/safety),
+`cleanup_engine` (dry run, trash, permanent, no-trash refusal), `platform_backend`,
+`ui_smoke`, `ui_treemap`, `ui_sunburst`, `ui_cleanup`, `ui_scan` (mid-scan
+teardown), `linux_scanner` (aggregation, hardlinks, symlinks, permissions,
+cancellation, statx/fstatat equivalence) and `linux_trash` (valid `.trashinfo`,
+directory moves, collisions, symlink refusal).
 
 Headless scan benchmark:
 
@@ -158,7 +163,7 @@ RivaDisk/
 ├── platform/unix/macos/    # macOS scanner/system utils (APPLE only)
 ├── platform/windows/       # Windows 7+ NTFS/USN scanner/system utils
 ├── ui/                     # Qt6 Widgets shell
-├── rules/                  # declarative cleanup rules (schema + sample)
+├── rules/                  # 291 imported Schema v3/project-artifact rules
 ├── tools/                  # headless scan benchmark
 └── tests/                  # core, platform, scanner and UI tests
 ```
@@ -173,7 +178,7 @@ rivadisk`, with exactly one platform library compiled per build.
 | M1 ✅ | Architecture, CMake targets, interfaces, platform stubs, Qt6 shell. |
 | **M2 ✅** | Linux/Android, Windows and macOS scanners, threaded UI with live progress/cancel, coverage UI. |
 | **M3 ✅** | Interactive treemap/sunburst drill-down, Top-N large files with filters, file categories, in-session history, JSON/Markdown export, file-manager reveal. |
-| M4 | TOML rule loader, matcher engine, dry-run planner, safe deleter, cleanup history. |
+| **M4 ✅** | 291 MangoDisk-compatible rules with GPLv3 provenance, strict TOML loader, matcher/applicability engine, dry-run planner, protected-root guards, Trash/permanent execution, verification and Deep Cleanup UI. |
 | M5 | Duplicate finder with hash cache and smart selection. |
 | M6 | Uninstaller, startup manager, privacy cleaner, elevated helper. |
 | M7 | History comparison, localization, packaging, headless CLI. |

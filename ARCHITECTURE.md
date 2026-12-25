@@ -181,7 +181,8 @@ with the coverage notice below the chart.
 
 **Non-goals for M3**
 
-* No deleting, duplicate hashing or TOML rule parsing (M4/M5).
+* Duplicate hashing, uninstaller, startup and privacy management remain
+  future milestones; M4 implements rule parsing and cleanup.
 * No tray/floating monitor, no AI explanations, no localization yet.
 
 ### 2.2 Layer diagram
@@ -266,18 +267,20 @@ Rules: no widget touch from a worker, progress coalesced to ≤10 Hz, cancellati
 checked once per directory batch, and a cancelled scan returns partial results
 with `cancelled = true` instead of throwing.
 
-### 2.6 Cleanup rule pipeline (M4 target)
+### 2.6 Cleanup rule pipeline (M4 implemented)
 
 ```text
 rules/<os>/<category>/*.toml
-  → TOML document model (toml++)
-  → schema validation (unknown keys rejected, root template validated)
-  → CleanupRule (core/CleanupTypes.hpp)
-  → applicability evaluation (ISystemUtils capabilities + paths)
-  → scan: measure roots, apply matcher tree, emit CleanupItem
-  → CleanupPlan (dry-run preview, per-item checkboxes)
-  → execute: re-validate identity, delete bottom-up, never follow symlinks
-  → CleanupOutcome (released bytes, failures with stage + reason)
+  → toml++ document model (vendored third_party/toml++, MIT)
+  → RuleLoader: Schema v3 cleanup + Schema v1 project-artifact validation
+  → CleanupRule / ProjectArtifactRule (core/CleanupTypes.hpp)
+  → RuleEvaluator: applicability gates + root-template expansion
+  → scan: walk roots, apply the matcher tree, emit CleanupItem
+  → CleanupPage: dry-run preview, per-item checkboxes, verification details
+  → execute: re-validate identity, move to Trash or delete bottom-up,
+             skip every symlink, never follow mount points
+  → CleanupOutcome: released bytes, free-space snapshot, failures with
+                    stage + reason, post-cleanup verification
 ```
 
 Safety invariants are enforced in the engine, not the UI:
@@ -301,7 +304,7 @@ Safety invariants are enforced in the engine, not the UI:
 4. Smart selection keeps the oldest copy outside temporary directories and marks
    the rest as reclaimable.
 
-### 2.8 UI composition (M3)
+### 2.8 UI composition (M4)
 
 ```text
 QMainWindow
@@ -313,6 +316,7 @@ QMainWindow
 │   └── footer             History · Settings
 ├── QStackedWidget
 │   ├── AnalysisPage        scope + history/export + folder tree + chart stack
+│   ├── CleanupPage         rule categories, measured selection, details, Trash/dry-run
 │   ├── LargeFilesPage      Top-N table, category/min-size/search filters
 │   ├── PlaceholderPages    planned-feature notes per milestone
 │   └── AboutPage           backend identity, capabilities, license credit
@@ -335,7 +339,11 @@ same zoom path, so the two charts never disagree. A `ScanStore` shares the
 immutable latest `ScanResult` with `LargeFilesPage`; selecting an older scan from
 the history combo swaps the same snapshot into both pages without rescanning.
 Exports project the retained snapshot to JSON or Markdown; they never touch the
-filesystem again. `ISystemUtils::openInFileManager()` reveals a file or folder
+filesystem again. `CleanupPage` loads the platform-filtered catalog, runs
+`ICleanupEngine::scanRules()` on a worker, groups measured roots by category and
+shows each rule's verification evidence. The default action is Move to Trash;
+permanent deletion is gated by a typed `DELETE` confirmation and every execution
+is re-validated against the same safety guards in core. `ISystemUtils::openInFileManager()` reveals a file or folder
 through `xdg-open` (Linux), `open`/`-R` (macOS), or `ShellExecuteW` (Windows).
 
 Theming is a single Qt style sheet (`ui/Theme.cpp`) with the neutral dark
@@ -405,7 +413,7 @@ accounting, symlink/reparse omission, and cooperative cancellation.
   is compiled only on `APPLE`; the scanner is additionally wrapped in
   `#if defined(__APPLE__)` so an accidental glob on Linux produces an empty TU.
 
-### 2.10 Platform backend status (M3)
+### 2.10 Platform backend status (M4)
 
 | Capability | `platform/unix/linux` | `platform/windows` | `platform/unix/macos` |
 | --- | --- | --- | --- |
@@ -413,17 +421,20 @@ accounting, symlink/reparse omission, and cooperative cancellation.
 | Home/temp, templates | implemented (`HOME`, `TMPDIR`, XDG, `${android_storage}`) | implemented (`USERPROFILE`, `GetTempPathW`) | implemented (`HOME`/`getpwuid`, `confstr`, Library dirs) |
 | Elevation | `geteuid` | `TokenElevation` | `geteuid` |
 | Disk scanning | implemented: parallel `getdents64` + `statx`, fstatat/stat64 fallback | implemented: NTFS USN fast path + `FindFirstFileExW` fallback | implemented: `getattrlistbulk` + firmlink awareness (compiled on macOS only) |
-| Cleanup engine | empty rule set, `E_NOT_IMPLEMENTED` (M4) | same | same |
+| Cleanup engine | shared `core/CleanupEngine` + FreeDesktop Trash | shared engine + Recycle Bin (`SHFileOperationW`) | shared engine + `~/.Trash` |
 | Duplicate finder | `E_NOT_IMPLEMENTED` (M5) | same | same |
 | Startup/uninstall/privacy | M6 | M6 | M6 |
 
-Verification in this repository's Linux environment: the scan engine plus M3
-algorithms and widgets are covered by 11 CTest suites (real filesystem,
-hardlinks, symlinks, permissions, cancellation, statx/fstatat equivalence, Top-N
-ordering/filtering, treemap area coverage/aspect ratio, sunburst ring/span geometry, export round-trips,
-treemap/sunburst rendering and zoom, UI teardown); Windows sources are
-cross-checked with `x86_64-w64-mingw32-g++ -fsyntax-only`; macOS sources cannot
-be compiled without an Apple SDK and remain CI-gated by the `APPLE` branch.
+Verification in this repository's Linux environment: the scan engine, M3
+visualizations and M4 cleanup path are covered by 15 CTest suites (real
+filesystem, hardlinks, symlinks, permissions, cancellation, statx/fstatat
+equivalence, Top-N ordering/filtering, treemap geometry, sunburst geometry,
+export round-trips, treemap/sunburst rendering and zoom, UI teardown, the full
+291-document rule catalog, matcher/applicability evaluation, dry-run/trash/
+permanent execution, no-trash refusal, protected-root rejection, valid
+`.trashinfo` output and the cleanup page); Windows sources are cross-checked
+with `x86_64-w64-mingw32-g++ -fsyntax-only`; macOS sources cannot be compiled
+without an Apple SDK and remain CI-gated by the `APPLE` branch.
 
 ### 2.11 Milestones
 
@@ -431,8 +442,8 @@ be compiled without an Apple SDK and remain CI-gated by the `APPLE` branch.
 | --- | --- |
 | M1 ✅ | Architecture, CMake targets, core contracts, platform stubs, Qt6 shell, verified build. |
 | **M2 ✅** | Parallel Linux/Android scanner, Windows NTFS/USN fast path + walker, macOS `getattrlistbulk`, background UI with live progress/cancel, coverage UI, verifiable tests. |
-| **M3 (this) ✅** | File categories, bounded Top-N large files, squarified treemap, interactive treemap/sunburst with breadcrumb drill-down, large-files table, in-session history, JSON/Markdown export, file-manager reveal. |
-| M4 | TOML rule loader + validator, applicability/matcher engine, dry-run planner, native deleter, cleanup history. |
+| **M3 ✅** | File categories, bounded Top-N large files, squarified treemap, interactive treemap/sunburst with breadcrumb drill-down, large-files table, in-session history, JSON/Markdown export, file-manager reveal. |
+| **M4 ✅** | MangoDisk Schema v3 + project-artifact import with GPLv3 provenance, strict Qt-free TOML loader, applicability/matcher evaluator, protected-root guards, dry-run measurement, FreeDesktop/Recycle Bin/`~/.Trash` execution, explicit permanent deletion, post-cleanup verification and the cleanup UI. |
 | M5 | Duplicate finder with hash cache and smart selection. |
 | M6 | Uninstaller, startup manager, privacy cleaner, elevated helper process. |
 | M7 | History/compare, localization, packaging (AppImage/DEB, MSI), CLI. |
@@ -512,5 +523,10 @@ endif()
 * RivaDisk contains no MangoDisk source code. The rule vocabulary and JSON field names
   were studied for interoperability; any TOML rule files imported later remain
   GPL-3.0 and must keep their provenance notice.
-* Third-party code planned: Qt6 (LGPLv3/GPLv3), toml++ (MIT) for M4. Both are
-  license-compatible with GPLv3; Qt6 is used dynamically.
+* Third-party code: Qt6 (LGPLv3/GPLv3) and toml++ 3.5.2 (MIT), vendored as a
+  single header under `third_party/toml++/`. Both are license-compatible with
+  GPLv3; Qt6 is used dynamically.
+* The 291 TOML rules under `rules/` are imported from MangoDisk commit
+  `2db64eee81c4e2680ca49eb761bd0ac8def035a5` under GPL-3.0. Provenance and the
+  upstream license are recorded in `rules/README.md` and
+  `rules/UPSTREAM-LICENSE-GPL-3.0.txt`.

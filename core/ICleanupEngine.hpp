@@ -24,16 +24,43 @@ public:
 
     /// Parses and validates every rule shipped in `rules/` for this platform.
     /// Invalid rules are reported, never silently dropped.
-    virtual std::vector<CleanupRule> loadRules() const = 0;
+    [[nodiscard]] virtual std::vector<CleanupRule> loadRules() const = 0;
 
-    /// Measures the supplied rules without touching the filesystem contents.
-    virtual CleanupScanResult scan(const std::vector<CleanupRule>& rules,
-                                   const ProgressCallback& progress = {}) = 0;
+    /// Project-artifact rules (Schema v1) imported from MangoDisk. They are
+    /// exposed for project-aware scanners and the UI's project-artifact group.
+    [[nodiscard]] virtual std::vector<ProjectArtifactRule> loadProjectArtifactRules() const {
+        return {};
+    }
+
+    /// Read-only evaluation: applicable rules and their matched roots, with
+    /// exact reclaimable byte counts. Deletes nothing.
+    [[nodiscard]] virtual CleanupScanResult scanRules(
+        const std::vector<CleanupRule>& rules,
+        const ProgressCallback& progress = {}) = 0;
+
+    /// Alias used by the UI and older callers; read-only.
+    [[nodiscard]] virtual CleanupScanResult previewCleanup(
+        const std::vector<CleanupRule>& rules,
+        const ProgressCallback& progress = {}) {
+        return scanRules(rules, progress);
+    }
 
     /// Executes a plan. `request.dryRun == true` must only simulate deletion
-    /// and report what would be released.
-    virtual CleanupOutcome execute(const CleanupRequest& request,
-                                   const ProgressCallback& progress = {}) = 0;
+    /// and report what would be released. Without `request.permanent`, every
+    /// item is moved to the platform trash.
+    [[nodiscard]] virtual CleanupOutcome executeCleanup(
+        const CleanupRequest& request,
+        const ProgressCallback& progress = {}) = 0;
+
+    /// Compatibility aliases for the M1/M2 interface.
+    [[nodiscard]] CleanupScanResult scan(const std::vector<CleanupRule>& rules,
+                                         const ProgressCallback& progress = {}) {
+        return scanRules(rules, progress);
+    }
+    [[nodiscard]] CleanupOutcome execute(const CleanupRequest& request,
+                                         const ProgressCallback& progress = {}) {
+        return executeCleanup(request, progress);
+    }
 
     virtual void requestCancel() = 0;
 };

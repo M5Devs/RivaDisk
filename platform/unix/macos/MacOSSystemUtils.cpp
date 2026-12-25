@@ -175,6 +175,9 @@ std::filesystem::path MacOSSystemUtils::resolvePathTemplate(std::string_view tmp
     variables.emplace("user_config", home / "Library" / "Application Support");
     variables.emplace("user_data", home / "Library" / "Application Support");
     variables.emplace("user_state", home / "Library" / "Saved Application State");
+    variables.emplace("user_library", home / "Library");
+    variables.emplace("application_support", home / "Library" / "Application Support");
+    variables.emplace("darwin_user_cache", tempDirectory().parent_path() / "C");
 
     std::string expanded;
     expanded.reserve(tmpl.size() + 16);

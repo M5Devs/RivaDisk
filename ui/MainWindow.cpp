@@ -13,6 +13,7 @@
 #include "core/ApplicationInfo.hpp"
 #include "ui/AboutPage.hpp"
 #include "ui/AnalysisPage.hpp"
+#include "ui/CleanupPage.hpp"
 #include "ui/LargeFilesPage.hpp"
 #include "ui/PlaceholderPage.hpp"
 #include "ui/ScanStore.hpp"
@@ -87,16 +88,8 @@ void MainWindow::buildPages() {
     m_analysisPage = new AnalysisPage(m_scanner.get(), m_systemUtils.get(), m_scanStore, m_stack);
     m_pageIndex.insert(QStringLiteral("analysis"), m_stack->addWidget(m_analysisPage));
 
-    m_pageIndex.insert(
-        QStringLiteral("cleanup"),
-        m_stack->addWidget(makePage(
-            m_stack, tr("Deep Cleanup"),
-            tr("Declarative caches, logs and build artifacts, measured before anything is removed."),
-            tr("M3"),
-            {tr("TOML rule loader with schema validation and unknown-key rejection."),
-             tr("Applicability + matcher engine (age, size, extension, path segment, depth)."),
-             tr("Dry-run plan with per-item selection and estimated reclaimable bytes."),
-             tr("Safety-gated deleter: protected paths, no symlink following, per-item failures.")})));
+    m_cleanupPage = new CleanupPage(m_cleanup.get(), m_systemUtils.get(), m_stack);
+    m_pageIndex.insert(QStringLiteral("cleanup"), m_stack->addWidget(m_cleanupPage));
 
     auto* largeFiles = new LargeFilesPage(m_systemUtils.get(), m_scanStore, m_stack);
     connect(largeFiles, &LargeFilesPage::scanRequested, this, [this] {

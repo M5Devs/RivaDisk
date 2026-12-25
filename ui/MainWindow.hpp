@@ -17,6 +17,7 @@ class QStackedWidget;
 namespace rivadisk::ui {
 
 class AnalysisPage;
+class CleanupPage;
 class LargeFilesPage;
 class ScanStore;
 class Sidebar;
@@ -44,6 +45,7 @@ private:
     QHash<QString, int> m_pageIndex;
     ScanStore* m_scanStore = nullptr;
     AnalysisPage* m_analysisPage = nullptr;
+    CleanupPage* m_cleanupPage = nullptr;
     QLabel* m_statusBackend = nullptr;
     QLabel* m_statusScope = nullptr;
 };
