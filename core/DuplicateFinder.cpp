@@ -4,9 +4,16 @@
 
 #include <algorithm>
 #include <array>
+#include <cerrno>
 #include <chrono>
 #include <cstdint>
+#if defined(_WIN32)
 #include <fstream>
+#else
+#include <fcntl.h>
+#include <sys/types.h>
+#include <unistd.h>
+#endif
 #include <iomanip>
 #include <map>
 #include <sstream>
@@ -42,8 +49,38 @@ bool lexicalWithin(const std::filesystem::path& root, const std::filesystem::pat
     return !relative.empty() && *relative.begin() != "..";
 }
 
+#if !defined(_WIN32)
+int openForRead(const std::filesystem::path& path) {
+    int flags = O_RDONLY;
+#if defined(O_CLOEXEC)
+    flags |= O_CLOEXEC;
+#endif
+#if defined(O_LARGEFILE)
+    flags |= O_LARGEFILE;
+#endif
+    return ::open(path.c_str(), flags);
+}
+
+bool preadAll(int fd, char* data, std::size_t count, std::uint64_t offset,
+              std::size_t& got) {
+    got = 0;
+    while (got < count) {
+        const ssize_t result =
+            ::pread(fd, data + got, count - got, static_cast<off_t>(offset + got));
+        if (result < 0) {
+            if (errno == EINTR) continue;
+            return false;
+        }
+        if (result == 0) break;
+        got += static_cast<std::size_t>(result);
+    }
+    return true;
+}
+#endif
+
 bool readRange(const std::filesystem::path& path, std::uint64_t offset, std::size_t count,
                std::vector<char>& buffer) {
+#if defined(_WIN32)
     std::ifstream stream(path, std::ios::binary);
     if (!stream) return false;
     stream.seekg(static_cast<std::streamoff>(offset), std::ios::beg);
@@ -52,6 +89,16 @@ bool readRange(const std::filesystem::path& path, std::uint64_t offset, std::siz
     stream.read(buffer.data(), static_cast<std::streamsize>(count));
     buffer.resize(static_cast<std::size_t>(stream.gcount()));
     return true;
+#else
+    const int fd = openForRead(path);
+    if (fd < 0) return false;
+    buffer.resize(count);
+    std::size_t got = 0;
+    const bool ok = preadAll(fd, buffer.data(), count, offset, got);
+    ::close(fd);
+    buffer.resize(got);
+    return ok;
+#endif
 }
 
 bool partialHash(const FileRecord& record, std::uint64_t& hash) {
@@ -72,13 +119,17 @@ bool partialHash(const FileRecord& record, std::uint64_t& hash) {
 }
 
 bool fullHash(const FileRecord& record, std::uint64_t& hash) {
-    std::ifstream stream(record.path, std::ios::binary);
-    if (!stream) return false;
     XXH64_state_t* state = XXH64_createState();
     if (state == nullptr) return false;
     XXH64_reset(state, 0);
     std::vector<char> buffer(kReadChunk);
     std::uint64_t remaining = record.bytes;
+#if defined(_WIN32)
+    std::ifstream stream(record.path, std::ios::binary);
+    if (!stream) {
+        XXH64_freeState(state);
+        return false;
+    }
     while (remaining > 0) {
         const std::size_t wanted =
             static_cast<std::size_t>(std::min<std::uint64_t>(remaining, buffer.size()));
@@ -91,12 +142,35 @@ bool fullHash(const FileRecord& record, std::uint64_t& hash) {
         XXH64_update(state, buffer.data(), got);
         remaining -= got;
     }
+#else
+    const int fd = openForRead(record.path);
+    if (fd < 0) {
+        XXH64_freeState(state);
+        return false;
+    }
+    std::uint64_t offset = 0;
+    while (remaining > 0) {
+        const std::size_t wanted =
+            static_cast<std::size_t>(std::min<std::uint64_t>(remaining, buffer.size()));
+        std::size_t got = 0;
+        if (!preadAll(fd, buffer.data(), wanted, offset, got) || got != wanted) {
+            ::close(fd);
+            XXH64_freeState(state);
+            return false;
+        }
+        XXH64_update(state, buffer.data(), got);
+        remaining -= got;
+        offset += got;
+    }
+    ::close(fd);
+#endif
     hash = XXH64_digest(state);
     XXH64_freeState(state);
     return true;
 }
 
 bool filesEqual(const std::filesystem::path& left, const std::filesystem::path& right) {
+#if defined(_WIN32)
     std::ifstream a(left, std::ios::binary);
     std::ifstream b(right, std::ios::binary);
     if (!a || !b) return false;
@@ -113,6 +187,41 @@ bool filesEqual(const std::filesystem::path& left, const std::filesystem::path& 
         }
     }
     return a.eof() && b.eof();
+#else
+    const int leftFd = openForRead(left);
+    const int rightFd = openForRead(right);
+    if (leftFd < 0 || rightFd < 0) {
+        if (leftFd >= 0) ::close(leftFd);
+        if (rightFd >= 0) ::close(rightFd);
+        return false;
+    }
+    std::array<char, 64 * 1024> leftBuffer{};
+    std::array<char, 64 * 1024> rightBuffer{};
+    std::uint64_t offset = 0;
+    bool equal = true;
+    for (;;) {
+        std::size_t leftRead = 0;
+        std::size_t rightRead = 0;
+        if (!preadAll(leftFd, leftBuffer.data(), leftBuffer.size(), offset, leftRead) ||
+            !preadAll(rightFd, rightBuffer.data(), rightBuffer.size(), offset, rightRead)) {
+            equal = false;
+            break;
+        }
+        if (leftRead != rightRead) {
+            equal = false;
+            break;
+        }
+        if (leftRead == 0) break;
+        if (!std::equal(leftBuffer.begin(), leftBuffer.begin() + leftRead, rightBuffer.begin())) {
+            equal = false;
+            break;
+        }
+        offset += leftRead;
+    }
+    ::close(leftFd);
+    ::close(rightFd);
+    return equal;
+#endif
 }
 
 void reportProgress(const IDuplicateFinder::ProgressCallback& callback, ScanPhase phase,

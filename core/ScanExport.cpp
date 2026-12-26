@@ -20,8 +20,13 @@ namespace rivadisk {
 namespace {
 
 std::string pathToUtf8(const std::filesystem::path& path) {
+#if defined(__ANDROID__)
+    // NDK r25's libc++ path::u8string() still returns std::string.
+    return path.u8string();
+#else
     const std::u8string text = path.u8string();
     return std::string(reinterpret_cast<const char*>(text.data()), text.size());
+#endif
 }
 
 std::string isoUtcNow() {

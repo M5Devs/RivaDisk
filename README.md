@@ -10,13 +10,15 @@ deletions) and replaces the Tauri/Rust/WebView stack with a native Qt6 binary
 and direct OS interfaces.
 
 **License:** GPL-3.0-or-later. See [LICENSE](LICENSE).
-**Status:** Milestone 7 — real scanning, interactive analysis, a deep-cleanup
+**Status:** Milestone 8 — real scanning, interactive analysis, a deep-cleanup
 engine backed by 291 MangoDisk-compatible TOML rules, project-artifact detection,
 content-based duplicate discovery with smart keep-one selection, installed-app
 inventory with leftover scanning, startup-item management, privacy cleanup,
 optional AI explanations, local action history, host diagnostics, a pure
-Win32 GUI for Windows 7+, and cross-platform CI/packaging. Every destructive
-path is Trash-first and explicitly confirmed.
+Win32 GUI for Windows 7+, a native Android app for KitKat through Android 15,
+and cross-platform CI/packaging. Every destructive path is explicitly
+confirmed; Android cache cleanup uses an explicit confirmation dialog because
+Android has no system Trash.
 
 ---
 
@@ -34,7 +36,7 @@ path is Trash-first and explicitly confirmed.
 * **Readable layering.** OS-specific code lives only in `platform/<os>/`; the
   core is Qt-free and testable; the UI sees interfaces only.
 
-## Current state (M7)
+## Current state (M8)
 
 | Area | State |
 | --- | --- |
@@ -50,9 +52,10 @@ path is Trash-first and explicitly confirmed.
 | `platform/unix/macos/` | `getattrlistbulk` scanner + `getfsstat` volumes, APFS firmlink/dataless awareness (APPLE-only); `~/.Trash` cleanup |
 | `ui/` | Qt6 sidebar shell, threaded Space Analysis with interactive treemap/sunburst, Large Files table, Deep Cleanup page with project-workspace scanning, Duplicate Files page, Uninstaller/leftovers page, Startup page, Privacy page, optional AI explainer, History page, Maintenance/System Info page, Settings/About with license viewer |
 | `win32/` | **M7 native Win32 GUI**, no Qt: sidebar navigation, threaded Space Analysis with double-buffered GDI treemap, Large Files, Deep Cleanup, Duplicates, Apps & Startup; Win7+ manifest and dynamic DPI APIs |
+| `android/` | **M8 native Android app**, minSdk 19 → targetSdk 35: Gradle + Kotlin + Java JNI bridge over the same Qt-free `rivadisk_core` and `platform/unix/linux/` scanner/duplicate engine; treemap Space Analysis, Large Files, cache Cleanup, Duplicates, installed apps and boot receivers |
 | `rules/` | 291 MangoDisk Schema v3 + project-artifact TOML files with GPLv3 provenance, plus strict loader support |
 | `rules/`, install, CPack | runtime rules lookup, `install` rules and TGZ/DEB/ZIP/NSIS/DragNDrop package configuration |
-| CI | GitHub Actions for Linux (GCC + Qt6 + Xvfb), Windows Qt6 (MSVC), Windows native Win32 core tests, Linux MinGW cross-link and macOS (AppleClang + Qt6) |
+| CI | GitHub Actions for Linux (GCC + Qt6 + Xvfb), Windows Qt6 (MSVC), Windows native Win32 core tests, Linux MinGW cross-link, macOS (AppleClang + Qt6) and Android APK (NDK, four ABIs) |
 
 The Space Analysis page is really wired: it lists the machine's volumes, runs
 `IDiskScanner::scan()` on a `QtConcurrent` worker and publishes progress through
@@ -89,6 +92,8 @@ Requirements:
 * CMake ≥ 3.21 and Ninja (or another generator)
 * A C++20 compiler: GCC ≥ 11, Clang ≥ 15, MSVC 19.30+
 * Qt6 ≥ 6.4 development packages (`Core`, `Gui`, `Widgets`, `Concurrent`, `Network`) for the default desktop UI; the native Win32 target does not use Qt.
+* For the Android app: JDK 17+, Android SDK platform 35, build-tools 35, NDK
+  25.2.9519653 and CMake 3.22.1 (the Gradle wrapper downloads Gradle 8.7).
 
 Debian/Ubuntu:
 
@@ -165,18 +170,30 @@ cmake --build --preset release
 
 ### Android
 
-Use Qt's `qt-cmake` wrapper (it supplies the NDK toolchain and Qt host tools):
+The Android front end is a standard Gradle project under `android/`; it does not
+use Qt. Java and Kotlin own the activity, fragments and JNI boundary, while
+`core/` and `platform/unix/linux/` remain the only scanning and duplicate
+implementations.
 
 ```bash
-~/Qt/6.8.2/android_arm64_v8a/bin/qt-cmake -S . -B build/android \
-  -DANDROID_ABI=arm64-v8a -DANDROID_PLATFORM=android-21 \
-  -DQT_HOST_PATH=~/Qt/6.8.2/gcc_64
-cmake --build build/android
+# JDK 17+, Android SDK platform 35, build-tools 35, NDK 25.2.9519653, CMake 3.22.1
+export ANDROID_HOME="$HOME/Android/Sdk"
+cd android
+./gradlew assembleDebug
+adb install -r app/build/outputs/apk/debug/app-debug.apk
 ```
 
-The Linux/Android backend is selected automatically (`ANDROID` is also `UNIX`).
-Shared-storage scans require the runtime storage permission; Android 4.4/32-bit
-builds use the `stat64` fallback and `_FILE_OFFSET_BITS=64`.
+The APK supports `armeabi-v7a`, `arm64-v8a`, `x86` and `x86_64`; `minSdk` is
+19 (KitKat) and `targetSdk` is 35. The CMake bridge compiles with
+`_FILE_OFFSET_BITS=64` on every ABI. On 32-bit KitKat the scanner uses the
+`stat64`/`fstatat64` fallback and core/duplicate file I/O uses `open` + `pread`
+instead of libc++ `fstream`, because bionic hides `fseeko` before API 24 when
+large-file offsets are requested.
+
+Shared-storage scans need READ/WRITE runtime permission on API 23-29, or the
+**All files access** special permission on API 30+. If access is denied, the
+Space page explains what to grant and the app still scans readable app-private
+paths.
 
 ## Native Win32 frontend (M7)
 
@@ -228,7 +245,7 @@ and `WindowsStartupManager`.
 | Linux | `openat` + `getdents64` + `statx`, `fstatat`/`stat64` fallback | FreeDesktop Trash | XDG/systemd/browser profiles | Ubuntu GCC + Qt6, Debug & Release, Xvfb, CPack TGZ |
 | Windows | NTFS USN/MFT fast path + `FindFirstFileExW` fallback | Recycle Bin (`SHFileOperationW`) | Registry uninstall keys/Run keys/app data | MSVC + Qt6; native Win32 core tests; MinGW cross-link `rivadisk-win32.exe` |
 | macOS | `getattrlistbulk` + `getfsstat` | `~/.Trash` | `.app` bundles/LaunchAgents/Library profiles | AppleClang + Qt6, first real macOS compile |
-| Android | Linux scanner with storage permissions | platform shares (`Trash` unavailable) | not part of the M7 target set | build locally with Qt `qt-cmake` |
+| Android | JNI → Linux scanner (`getdents64`/`statx`, `stat64` fallback) with scoped-storage permission flow | app cache/temp cleanup (no system Trash) | PackageManager installed-app inventory + boot receivers | Android SDK/NDK job builds all four ABIs into `app-debug.apk` |
 
 ## Packaging and CI
 
@@ -243,8 +260,9 @@ DragNDrop/TGZ on macOS. `install` places the binary, rules, license and docs;
 `RIVADISK_RULES_DIR` still overrides the rules location at runtime.
 
 The workflow at `.github/workflows/ci.yml` builds and runs `ctest` on
-`ubuntu-latest`, `windows-latest` and `macos-latest`. The Windows job also runs
-a MinGW syntax-only check over `platform/windows/*.cpp` with
+`ubuntu-latest`, `windows-latest` and `macos-latest`, and builds the Android
+debug APK on `ubuntu-latest` with NDK r25c for all four ABIs. The Windows job
+also runs a MinGW syntax-only check over `platform/windows/*.cpp` with
 `-D_WIN32_WINNT=0x0601 -Wall -Wextra -Wpedantic -Wshadow`.
 
 ## Layout
@@ -261,6 +279,7 @@ RivaDisk/
 ├── platform/windows/       # Windows 7+ NTFS/USN scanner/system utils
 ├── ui/                     # Qt6 Widgets shell, optional AI, history/maintenance
 ├── win32/                  # M7 native Win32 GUI (no Qt, Win7+)
+├── android/                # M8 Gradle/Kotlin/Java/NDK Android app (minSdk 19)
 ├── rules/                  # 291 imported Schema v3/project-artifact rules
 ├── third_party/            # vendored toml++ 3.5.2 and xxHash 0.8.3
 ├── .github/workflows/      # Linux/Windows/macOS CI
@@ -283,7 +302,8 @@ and the graph is `rivadisk_core → rivadisk_platform → rivadisk-win32`.
 | **M5 ✅** | Content-based duplicate finder with smart selection, project-artifact scanner wired to the cleanup page, installed-app inventory with leftover scanning, reversible startup management, privacy cleanup, and their Qt pages. |
 | **M6 ✅** | Optional OpenAI-compatible AI file/rule explainer (metadata only, disabled by default), local JSONL action history, Maintenance/System Info page with safe triggers, polished Settings/About with GPLv3 viewer, install/CPack and 3-runner CI. |
 | **M7 ✅** | Native Win32 GUI for Windows 7+ with zero Qt dependency, double-buffered treemap, threaded scan/cancel, Large Files, Deep Cleanup, Duplicates, Apps & Startup, Win7+ manifest, dynamic DPI APIs and MinGW/native CI. |
-| M8 | History comparison, localization, elevated helper for SYSTEM/root-owned data, deeper package-manager uninstall, AppImage/MSI polish, headless CLI. |
+| **M8 ✅** | Native Android application (`android/`) with Gradle/Kotlin/Java, JNI bridge over the Qt-free core and Linux engine, KitKat→Android 15 support, scoped-storage permission flow, treemap Space Analysis, Large Files, cache Cleanup, Duplicates, installed apps/boot receivers and an Android APK CI job. |
+| M9 | History comparison, localization, elevated helper for SYSTEM/root-owned data, deeper package-manager uninstall, AppImage/MSI polish, headless CLI. |
 
 ## Credits and license
 

@@ -314,14 +314,14 @@ struct FileId {
 
 struct FileIdHash {
     [[nodiscard]] std::size_t operator()(const FileId& id) const noexcept {
-        std::size_t hash = 0xcbf29ce484222325ULL;
+        std::uint64_t hash = 0xcbf29ce484222325ULL;
         const auto mix = [&hash](std::uint64_t value) {
-            hash ^= static_cast<std::size_t>(value);
+            hash ^= value;
             hash *= 0x100000001b3ULL;
         };
         mix(id.device);
         mix(id.inode);
-        return hash;
+        return static_cast<std::size_t>(hash);
     }
 };
 

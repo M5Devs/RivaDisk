@@ -21,3 +21,10 @@ Thumbs.db
 
 # Packaging output
 package/
+
+# Android build output and local SDK path
+android/.gradle/
+android/.kotlin/
+android/local.properties
+android/app/build/
+android/app/.cxx/

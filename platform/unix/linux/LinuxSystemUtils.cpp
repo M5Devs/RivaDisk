@@ -8,9 +8,9 @@
 #include <unistd.h>
 
 #include <cerrno>
+#include <cstdio>
 #include <cstdlib>
 #include <filesystem>
-#include <fstream>
 #include <optional>
 #include <sstream>
 #include <string>
@@ -138,13 +138,20 @@ SystemCapabilities LinuxSystemUtils::capabilities() const {
 std::vector<VolumeInfo> LinuxSystemUtils::volumes() const {
     std::vector<VolumeInfo> result;
 
-    std::ifstream mounts("/proc/self/mounts");
-    if (!mounts) {
-        mounts.clear();
-        mounts.open("/proc/mounts");
+    // std::ifstream cannot be used for this on 32-bit Android with
+    // _FILE_OFFSET_BITS=64 (fseeko is hidden before API 24), and the mount table
+    // is a plain line stream anyway.
+    std::FILE* mounts = std::fopen("/proc/self/mounts", "r");
+    if (mounts == nullptr) {
+        mounts = std::fopen("/proc/mounts", "r");
     }
-    std::string line;
-    while (std::getline(mounts, line)) {
+    if (mounts == nullptr) {
+        return result;
+    }
+    char lineBuffer[4096];
+    while (std::fgets(lineBuffer, sizeof(lineBuffer), mounts) != nullptr) {
+        std::string line(lineBuffer);
+        if (!line.empty() && line.back() == '\n') line.pop_back();
         std::istringstream fields(line);
         std::string device;
         std::string mountPoint;
@@ -162,6 +169,7 @@ std::vector<VolumeInfo> LinuxSystemUtils::volumes() const {
                                decodedMount.rfind("/storage/", 0) == 0;
         appendVolume(result, decodeMountField(device), decodedMount, type, removable);
     }
+    std::fclose(mounts);
 
 #ifdef __ANDROID__
     // Scoped storage presents shared storage through a FUSE mount that is not

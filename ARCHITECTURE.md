@@ -1,6 +1,6 @@
 # RivaDisk Architecture
 
-> **Status: Milestone 7 (native Win32 frontend, no Qt).**
+> **Status: Milestone 8 (native Android application, Qt-free JNI).**
 > This document records what MangoDisk does, how RivaDisk reproduces those
 > features in C/C++ and Qt6, and what is intentionally still a stub. RivaDisk is
 > licensed GPL-3.0-or-later, the same license as its upstream inspiration, so
@@ -174,12 +174,14 @@ with the coverage notice below the chart.
 **Goals**
 
 * Native C++20/Qt6 binary with no web view, no Node runtime, low RSS.
+* A native Android front end (Gradle + Kotlin/Java + NDK) that reuses the same
+  Qt-free scanner/duplicate core rather than duplicating it in Java.
 * Strict separation: OS/syscall code only under `platform/<os>/`.
 * Safety-first cleanup: dry-run by default, coverage reporting, never guess.
 * Rule data stays declarative TOML so adding a cache target needs no rebuild.
 * Same GPL-3.0-or-later license, with credit to MangoDisk.
 
-**Non-goals after M7**
+**Non-goals after M8**
 
 * Package-manager uninstallation is still driven by the native package tool,
   not reimplemented; RivaDisk inventories apps and scans leftovers safely.
@@ -187,8 +189,14 @@ with the coverage notice below the chart.
   or headless CLI yet. The optional AI explainer is deliberately narrow:
   metadata-only questions, no chat history and no file-content upload.
 * The Qt6/History/AI/Settings surfaces remain the full-featured desktop UI; the
-  M7 Win32 frontend intentionally covers analysis, cleanup, duplicates and
-  app/startup management, not the AI settings or JSONL history pages.
+  M7 Win32 and M8 Android frontends intentionally cover analysis, cleanup,
+  duplicates and app/startup management, not the AI settings or JSONL history
+  pages.
+* Android cleanup in M8 deliberately targets the application's own cache and
+  code-cache directories. It does not yet execute the desktop TOML rule engine
+  or touch `/data/system`; those require root and a separate privilege model.
+* Android app inventory/startup uses the platform PackageManager. It is not a
+  rewrite of the Linux XDG inventory; it is the platform-correct Android view.
 
 ### 2.2 Layer diagram
 
@@ -215,8 +223,12 @@ with the coverage notice below the chart.
    └───────────────────────┘  └───────────────────────┘  └───────────────────────┘
 ```
 
-A parallel frontend sits beside `ui/`: `win32/` includes only Win32 headers and
-links `rivadisk_core` + `rivadisk_platform` directly, with no Qt dependency.
+Two parallel frontends sit beside `ui/`: `win32/` includes only Win32 headers
+and links `rivadisk_core` + `rivadisk_platform` directly with no Qt dependency;
+`android/` is a Gradle application whose Java/Kotlin UI calls a small JNI bridge
+(`android/app/src/main/cpp/rivadisk_jni.cpp`) that links the same Qt-free core
+and `platform/unix/linux/` scanner/duplicate engine. No scanning or duplicate
+algorithm is reimplemented in Java or Kotlin.
 
 `core/` includes no Qt and no `<windows.h>`/`<sys/*>` header. `ui/` includes no
 platform header; it receives `std::unique_ptr<IPlatformFactory>` from
@@ -241,10 +253,11 @@ covers Android).
 | Startup items | M5 ✅ | `IStartupManager`, `StartupEntry` | XDG/systemd, registry Run, LaunchAgents |
 | Privacy cleanup | M5 ✅ | `IPrivacyCleaner`, `PrivacyTypes` | browser profile/config roots and recent-file stores |
 | Native Win32 UI | M7 ✅ | `win32/Win32App`, `win32/Win32Treemap` | `win32/` + standard Win32 DLLs, no Qt |
+| Native Android UI | M8 ✅ | `RivaNativeBridge`, Kotlin fragments, `TreemapCanvasView` | JNI → `LinuxDiskScanner`/`LinuxDuplicateFinder`; PackageManager for app/startup views |
 | Optional AI explanations | M6 ✅ | `ui/AiExplainer`, pure metadata/request/response helpers | OpenAI-compatible HTTP(S) endpoint via Qt6::Network |
 | Action history | M6 ✅ | `HistoryLog` (append-only JSONL) | application data directory |
 | Maintenance / system info | M6 ✅ | `ISystemUtils`, `ITrashService::location()` | open Trash/app data/rules; refresh mounts; export diagnostics |
-| History comparison | M8 | `IHistoryStore` | — |
+| History comparison | M9 | `IHistoryStore` | — |
 | Live monitoring | later | `ISystemMonitor` | per-OS counters |
 
 ### 2.4 Data model
@@ -504,7 +517,8 @@ compiled natively on `windows-latest` and cross-linked from Linux with
 | **M5 ✅** | Content-based duplicate finder + smart selection, project-artifact scanning, app inventory/leftovers, startup manager, privacy cleaner and their Qt pages. |
 | **M6 ✅** | Optional metadata-only AI explainer with offline-tested JSON, JSONL history, Maintenance/System Info + safe triggers, Settings/About with GPLv3 viewer, install/CPack and 3-runner CI. |
 | **M7 ✅** | Native Win32 GUI (`win32/`) for Windows 7+ with zero Qt dependency, Win7 manifest, dynamic DPI APIs, threaded analysis, GDI treemap, cleanup/duplicates/apps views, native/cross CI. |
-| M8 | History/compare, localization, elevated helper, deeper package-manager uninstall, AppImage/MSI polish, CLI. |
+| **M8 ✅** | Native Android app (`android/`) with Gradle/Kotlin/Java, NDK/JNI bridge over the shared Qt-free core + Linux engine, `minSdk 19` → `targetSdk 35`, four ABIs, scoped-storage permission flow, treemap analysis, large files, cache cleanup, duplicates, installed apps/boot receivers, APK CI. |
+| M9 | History/compare, localization, elevated helper, deeper package-manager uninstall, AppImage/MSI polish, CLI. |
 
 ### 2.12 Build and layout
 
@@ -525,6 +539,18 @@ RivaDisk/
 │   ├── README.md
 │   ├── rivadisk.manifest
 │   └── rivadisk.rc
+├── android/                    native Android app (Gradle, Kotlin/Java, NDK)
+│   ├── settings.gradle.kts
+│   ├── build.gradle.kts
+│   ├── gradle/wrapper/
+│   ├── gradlew
+│   └── app/
+│       ├── build.gradle.kts
+│       └── src/main/
+│           ├── AndroidManifest.xml
+│           ├── cpp/              JNI bridge + CMake core/linux reuse
+│           ├── java/dev/M5Devs/rivadisk/  Java models/JNI + Kotlin UI
+│           └── res/              layouts, menu, values, icons
 ├── core/                       OS-agnostic contracts and value types
 │   ├── ApplicationInfo.hpp
 │   ├── CleanupTypes.hpp
@@ -680,3 +706,76 @@ CI has two independent Win32 gates: a native `windows-latest` job that builds
 `rivadisk-win32.exe` and runs the portable core/platform tests, and a Linux
 `win32-cross` job that links the same executable with
 `x86_64-w64-mingw32-g++-posix` and rejects Qt or non-static runtime imports.
+
+
+### 2.15 Native Android application (M8)
+
+`android/` is a standard Gradle project (`settings.gradle.kts`, root
+`build.gradle.kts`, `app/build.gradle.kts`, checked-in wrapper). It targets
+`compileSdk 35`, `targetSdk 35`, `minSdk 19` and packages `armeabi-v7a`,
+`arm64-v8a`, `x86` and `x86_64` JNI libraries. The application is not a second
+scanner: the JNI layer is a value-conversion and handle-ownership boundary over
+`core/` and `platform/unix/linux/`.
+
+```text
+MainActivity (AppCompat + BottomNavigationView)
+  ├─ SpaceAnalysisFragment ── TreemapCanvasView + volume selector
+  ├─ LargeFilesFragment ───── ScanViewModel → nativeListLargeFiles(handle)
+  ├─ CleanupFragment ─────── nativeFindJunk(app cache roots) / nativeDeletePaths
+  ├─ DuplicatesFragment ───── nativeFindDuplicates(roots) → grouped list
+  ├─ AppsStartupFragment ──── PackageManager + BOOT_COMPLETED receivers
+  └─ AboutFragment ────────── GPLv3, upstream credit, version
+             │
+       RivaNativeBridge.java
+             │ JNI (no Qt, C++20)
+   LinuxDiskScanner / LinuxDuplicateFinder / std::filesystem cleanup
+             │
+       rivadisk_core (Qt-free static library)
+```
+
+#### JNI contract and ownership
+
+* `nativeScan(path, options, callback)` returns a `long` handle backed by a
+  `shared_ptr<ScanSession>` in a mutex-protected table. Every later
+  `nativeTreemap(handle, path, w, h)` call only reads that immutable tree; the
+  UI never receives raw pointers.
+* `nativeListVolumes`, `nativeListLargeFiles`, `nativeFindDuplicates` and
+  `nativeBackendName` are stateless JNI exports. Duplicate scanning runs on a
+  worker coroutine with an `ActiveFinderGuard` so `nativeCancelScan()` can reach
+  the active scanner or finder exactly once.
+* Progress callbacks attach the worker to the JavaVM with a portable
+  `attachCurrentThread` helper (Android's JNI signature differs from the
+  desktop JDK). Java object construction uses verified descriptors for
+  `NativeScanSummary`, `NativeVolume`, `NativeTreemapTile`, `NativeLargeFile`,
+  `NativeDuplicate*` and `NativeCleanupTarget`.
+* `nativeReleaseScan(handle)` erases the session under the mutex. The Kotlin
+  `ScanViewModel` releases the previous handle when a new scan starts and in the
+  ViewModel's `onCleared()`.
+* Cleanup is intentionally native too: `nativeFindJunk` walks only the roots
+  supplied by the Kotlin fragment (its own cache/code-cache/external-cache),
+  skips symlinks and permission-denied entries, and returns byte/file totals.
+  `nativeDeletePaths` calls `std::filesystem::remove_all` only after the UI's
+  explicit confirmation dialog.
+
+#### KitKat → Android 15 compatibility
+
+* API 19-22: storage permissions are install-time grants.
+* API 23-29: `READ_EXTERNAL_STORAGE` is requested at runtime; `WRITE` is also
+  requested through API 28.
+* API 30+: `MANAGE_EXTERNAL_STORAGE` is required for whole-filesystem
+  traversal; the helper opens the per-app All files access page and falls back
+  to the global page on OEMs that hide the per-app intent.
+* The scanner's `statx` path uses a raw 256-byte kernel ABI mirror and falls
+  back to `fstatat64`/`stat64` on old kernels and 32-bit userspace.
+* The JNI CMake targets compile with `_FILE_OFFSET_BITS=64`. libc++ on 32-bit
+  KitKat hides `fseeko`/`ftello` (API 24+) when that macro is set, so the
+  Android core subset avoids `std::fstream`; duplicate file I/O uses
+  `open` + `pread` and volume enumeration reads `/proc/self/mounts` with
+  `fopen`/`fgets`. This keeps 64-bit file sizes without requiring API 24.
+* Android package/startup inventory uses `PackageManager`; `<queries>` declares
+  launcher and `BOOT_COMPLETED` visibility so Android 11+ package visibility
+  rules are respected.
+
+The M8 CI job installs SDK 35/build-tools 35, NDK 25.2.9519653 and CMake 3.22.1,
+builds `:app:assembleDebug`, and uploads the APK. The same debug build was
+verified locally in this repository's Linux container for all four ABIs.

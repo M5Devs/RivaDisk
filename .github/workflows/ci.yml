@@ -137,6 +137,31 @@ jobs:
           name: rivadisk-win32-cross
           path: build/win32/rivadisk-win32.exe
 
+  android-apk:
+    name: Android APK (NDK, minSdk 19)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+          cache: gradle
+      - uses: android-actions/setup-android@v3
+      - name: Install Android SDK, NDK and CMake
+        run: |
+          yes | sdkmanager --licenses >/dev/null
+          sdkmanager "platforms;android-35" "build-tools;35.0.0" \
+            "ndk;25.2.9519653" "cmake;3.22.1"
+      - name: Build debug APK
+        working-directory: android
+        run: ./gradlew assembleDebug --no-daemon --stacktrace
+      - name: Upload debug APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: rivadisk-android-debug
+          path: android/app/build/outputs/apk/debug/*.apk
+
   macos:
     name: macOS (AppleClang + Qt6)
     runs-on: macos-latest
